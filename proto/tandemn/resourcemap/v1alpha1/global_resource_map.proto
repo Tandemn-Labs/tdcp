@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package tandemn.resourcemap.v1alpha1;
+
+import "tandemn/resourcemap/v1alpha1/resource_map.proto";
+
+option go_package = "tandemn.com/tdcp/gen/go/tandemn/resourcemap/v1alpha1;resourcemapv1alpha1";
+
+// Independently collected cluster snapshots, not an atomic cross-cluster view.
+message GlobalResourceMap {
+  // Exactly one snapshot per included cluster.cluster_id.
+  repeated ClusterResourceMap cluster_resource_maps = 1;
+
+  // Keys exactly match the included cluster IDs; each value equals that
+  // snapshot's logical_counter. The RPC service must never publish a lower
+  // counter for a cluster, retaining high-water marks separately even through
+  // omission and reappearance. With changing membership, this sparse clock is
+  // not a fully componentwise-monotonic vector clock.
+  map<string, uint64> vector_clock = 2;
+}

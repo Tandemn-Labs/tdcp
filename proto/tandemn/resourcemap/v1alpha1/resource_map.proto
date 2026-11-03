@@ -12,6 +12,24 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "tandemn.com/tdcp/gen/go/tandemn/resourcemap/v1alpha1;resourcemapv1alpha1";
 
+// -----------------------------------------------------------------------------
+// Single-cluster snapshot.
+// -----------------------------------------------------------------------------
+
+// The compute and job sections are two views of the same allocations, not
+// separate capacity debits. Unallocated pending pods and future reservations
+// remain shaped demands that Koi fits into the remaining per-node capacity.
+message ClusterResourceMap {
+  ClusterIdentity cluster = 1;
+  google.protobuf.Timestamp collected_at = 2;
+  repeated CapacityPool capacity_pools = 3;
+  repeated JobState jobs = 4;
+  TopologyMap topology = 5;
+  repeated InstalledComponent installed_components = 6;
+  repeated ApiResource api_resources = 7;
+  uint64 logical_counter = 8;
+}
+
 message ClusterIdentity {
   string cluster_id = 1;
   string display_name = 2;
@@ -278,21 +296,4 @@ message ApiResource {
 message InstalledComponent {
   string name = 1;
   string version = 2;
-}
-
-// -----------------------------------------------------------------------------
-// Single-cluster snapshot.
-// -----------------------------------------------------------------------------
-
-// The compute and job sections are two views of the same allocations, not
-// separate capacity debits. Unallocated pending pods and future reservations
-// remain shaped demands that Koi fits into the remaining per-node capacity.
-message ClusterResourceMap {
-  ClusterIdentity cluster = 1;
-  google.protobuf.Timestamp collected_at = 2;
-  repeated CapacityPool capacity_pools = 3;
-  repeated JobState jobs = 4;
-  TopologyMap topology = 5;
-  repeated InstalledComponent installed_components = 6;
-  repeated ApiResource api_resources = 7;
 }
