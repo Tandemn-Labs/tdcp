@@ -20,16 +20,17 @@ message ClusterResourceMap {
   ClusterIdentity cluster = 1;
   google.protobuf.Timestamp collected_at = 2;
   uint64 logical_counter = 3;
+  uint64 current_tick = 4;
 
   // Main 2 top-level structures
-  repeated CapacityPool capacity_pools = 4;
-  repeated JobState jobs = 5;
+  repeated CapacityPool capacity_pools = 5;
+  repeated JobState jobs = 6;
 
   // Other capability info of the cluster
-  repeated Fabric fabrics = 6;
-  repeated FabricLink links = 7;
-  repeated InstalledComponent installed_components = 8;
-  repeated ApiResource api_resources = 9;
+  repeated Fabric fabrics = 7;
+  repeated FabricLink links = 8;
+  repeated InstalledComponent installed_components = 9;
+  repeated ApiResource api_resources = 10;
 }
 
 message ClusterIdentity {

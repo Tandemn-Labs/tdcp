@@ -12,9 +12,10 @@ message GlobalResourceMap {
   repeated ClusterResourceMap cluster_resource_maps = 1;
 
   // Keys exactly match the included cluster IDs; each value equals that
-  // snapshot's logical_counter. The RPC service must never publish a lower
-  // counter for a cluster, retaining high-water marks separately even through
-  // omission and reappearance. With changing membership, this sparse clock is
-  // not a fully componentwise-monotonic vector clock.
+  // snapshot's logical_counter. Current views must never regress a cluster's
+  // counter; the service retains high-water marks even through omission and
+  // reappearance. Historical views intentionally use the requested counters.
+  // With changing membership, this sparse clock is not a fully
+  // componentwise-monotonic vector clock.
   map<string, uint64> vector_clock = 2;
 }
