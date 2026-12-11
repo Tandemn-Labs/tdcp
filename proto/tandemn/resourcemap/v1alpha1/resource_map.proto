@@ -15,21 +15,24 @@ option go_package = "tandemn.com/tdcp/gen/go/tandemn/resourcemap/v1alpha1;resour
 // Single-cluster snapshot + topology info + installed capabilities
 // -----------------------------------------------------------------------------
 
-// Main
 message ClusterResourceMap {
   ClusterIdentity cluster = 1;
   google.protobuf.Timestamp collected_at = 2;
   uint64 logical_counter = 3;
-  uint64 current_tick = 4;
+  uint64 current_tick = 4; // I.e. the latest plan-id seen (doesn't have to be reconciled)
 
   // Main 2 top-level structures
   repeated CapacityPool capacity_pools = 5;
   repeated JobState jobs = 6;
 
-  // Other capability info of the cluster
+  // Optional fabric topology
   repeated Fabric fabrics = 7;
   repeated FabricLink links = 8;
+
+  // Other capability info of the cluster
+  // InstalledComponent is like dynamo, llm-d, prometheus etc
   repeated InstalledComponent installed_components = 9;
+  // ApiResource is what concrete CRDs are installed and what version
   repeated ApiResource api_resources = 10;
 }
 
@@ -82,13 +85,11 @@ message ApiResource {
 message CapacityPool {
   string id = 1;
 
-  // Configured pool-wide bounds across all node types. These describe possible
-  // scale-out, not additional existing nodes. Absent bounds are unspecified.
+  // Configured pool-wide bounds across all node types.
   optional uint32 min_nodes = 2;
   optional uint32 max_nodes = 3;
   optional uint32 max_accelerators = 4;
 
-  // Include configured node types even when their total_count is zero.
   repeated NodeType node_types = 5;
 }
 
@@ -98,38 +99,44 @@ message NodeType {
   string accelerator_model = 3;
   uint32 accelerators_per_node = 4;
 
-  // All existing nodes, including occupied and unavailable nodes.
+  // All existing nodes, including nodes with accelerators already allocated
   uint32 total_count = 5;
   string price_per_node_hour = 6;
   AvailabilityModel availability_model = 7;
-  string zone = 8;
-  string fabric_id = 9;
-  string intra_node_interconnect = 10;
+
+  // References Fabric.id in this cluster
+  optional string fabric_id = 8;
+  string intra_node_interconnect = 9;
 
   // One anonymous entry for each node that actually has some bound pods
   // The remaining total_count - in_use.size() nodes are fully idle before
   // accounting for reservations.
-  repeated NodeOccupancy in_use = 11;
+  repeated NodeOccupancy in_use = 10;
 
-  // Future chain-shaped demands on the remaining capacity, not pinned machines.
-  repeated AutoscalingReservation reserved_for_autoscaling = 12;
+  // Future chain-shaped demands on the remaining capacity
+  // Mostly for accounting, these reservations aren't actually real pods yet
+  repeated AutoscalingReservation reserved_for_autoscaling = 11;
 }
 
 enum AvailabilityModel {
   AVAILABILITY_MODEL_UNSPECIFIED = 0;
-  AVAILABILITY_MODEL_ON_DEMAND = 1;
-  AVAILABILITY_MODEL_INTERRUPTIBLE = 2;
-  AVAILABILITY_MODEL_QUEUED = 3;
-  AVAILABILITY_MODEL_RESERVED = 4;
-  AVAILABILITY_MODEL_FIXED_ASSET = 5;
+  AVAILABILITY_MODEL_ON_DEMAND = 1; // Not-guaranteed provisioning, but no preemption
+  AVAILABILITY_MODEL_INTERRUPTIBLE = 2; // Not guaranteed provisioning, with preemption
+  AVAILABILITY_MODEL_QUEUED = 3; // Not guaranteed provisioning, Some wait before provision, no-preemption
+  AVAILABILITY_MODEL_RESERVED = 4; // Guaranteed provisioning, no preemption, might expire
+  AVAILABILITY_MODEL_FIXED_ASSET = 5; // Guaranteed provisioning, no preemption, never expire
 }
 
 message NodeOccupancy {
   // All allocations in this entry are on the same anonymous node. A chain may
-  // have several pods here, or its pods may occur in several entries.
+  // have several pods here, or its pods may occur in several different NodeOccupancy
+  // entries.
+  // Can also take into account pods not belonging to Tandemn
   repeated PodAllocation allocations = 1;
 }
 
+// Special case for pods not belonging to Tandemn but still have resources allocated
+// job/rank/chain will say "external". pod_index can be 0.
 message PodAllocation {
   string job_id = 1;
   string rank_id = 2;
@@ -151,8 +158,6 @@ message AutoscalingReservation {
   // Future chains, excluding every chain already in RankState.chains, whether
   // pending or running.
   // On this node type, reserve this many copies of each matching PodRequirement.
-  // A rank spanning types has an entry on each involved type with the SAME
-  // count; those entries describe one chain count, not additive chain counts.
   // The pod_requirements here are duplicated from RankState for ease of computation
   uint32 additional_chains = 3;
   repeated PodRequirement pod_requirements = 4;
@@ -185,14 +190,13 @@ message RankState {
   // separate nodes.
   repeated PodRequirement pod_requirements = 3;
 
-  optional uint32 min_chains = 4;
-  optional uint32 max_chains = 5;
-  optional uint32 desired_chains = 6;
+  uint32 min_chains = 4;
+  uint32 max_chains = 5;
 
   // Include intended pending chains even before their pods exist. On scale-up,
   // a future reservation becomes a pending chain instead of being counted twice.
-  repeated ChainState chains = 7;
-  WorkloadStatus status = 8;
+  repeated ChainState chains = 6;
+  WorkloadStatus status = 7;
 }
 
 message RuntimeConfig {
@@ -200,23 +204,6 @@ message RuntimeConfig {
   string framework_version = 2;
   string engine = 3;
   string engine_version = 4;
-  string image_digest = 5;
-  ParallelismConfig parallelism = 6;
-
-  map<string, string> engine_parameters = 7;
-}
-
-// Pod requirements define resource demand; do not derive it by multiplying all
-// parallelism degrees, whose composition is engine-specific.
-message ParallelismConfig {
-  optional uint32 tensor = 1;
-  optional uint32 pipeline = 2;
-
-  // Engine-internal DP, separate from the rank's chain count.
-  optional uint32 data = 3;
-  optional uint32 expert = 4;
-  optional uint32 context = 5;
-  optional uint32 sequence = 6;
 }
 
 message PodRequirement {
@@ -251,11 +238,8 @@ message WorkloadStatus {
 
 enum WorkloadPhase {
   WORKLOAD_PHASE_UNSPECIFIED = 0;
-  WORKLOAD_PHASE_PENDING = 1;
-  WORKLOAD_PHASE_STARTING = 2;
-  WORKLOAD_PHASE_RUNNING = 3;
-  WORKLOAD_PHASE_DEGRADED = 4;
-  WORKLOAD_PHASE_DRAINING = 5;
-  WORKLOAD_PHASE_SUCCEEDED = 6;
-  WORKLOAD_PHASE_FAILED = 7;
+  WORKLOAD_PHASE_UNBOUND = 1; // Any state in which the pod isn't bound
+  WORKLOAD_PHASE_STARTING = 2; // Any state where its bound, but not ready
+  WORKLOAD_PHASE_RUNNING = 3; // Ready / running
+  WORKLOAD_PHASE_FAILED = 4; // Any errors, after being bound
 }

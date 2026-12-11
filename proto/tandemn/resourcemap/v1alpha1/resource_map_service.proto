@@ -35,7 +35,8 @@ service ResourceMapService {
   // and timeout. Includes only requested clusters at their requested counters,
   // with the same vector_clock; newer snapshots are never substituted.
   // Returns NOT_FOUND if any requested snapshot is absent or no longer retained,
-  // never a partial result. Empty cluster IDs return INVALID_ARGUMENT.
+  // never a partial result. Empty cluster IDs or IDs containing NUL return
+  // INVALID_ARGUMENT.
   // An empty clock returns an empty global map. The requested combination need
   // not have been returned by a prior read. Replay preserves protobuf content,
   // not byte-identical serialization.
@@ -44,6 +45,7 @@ service ResourceMapService {
 
 message SubmitClusterRMRequest {
   // Required, with a nonempty cluster.cluster_id and a present, valid collected_at.
+  // Cluster IDs must not contain NUL, which PostgreSQL text cannot store.
   ClusterResourceMap cluster_resource_map = 1;
 }
 

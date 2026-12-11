@@ -1,0 +1,206 @@
+package resourcemap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+
+	rm "tandemn.com/tdcp/gen/go/tandemn/resourcemap/v1alpha1"
+)
+
+type Server struct {
+	rm.UnimplementedResourceMapServiceServer
+	pool           *pgxpool.Pool
+	clusterTimeout time.Duration
+}
+
+func NewServer(pool *pgxpool.Pool, clusterTimeout time.Duration) *Server {
+	return &Server{pool: pool, clusterTimeout: clusterTimeout}
+}
+
+func (s *Server) SubmitClusterRM(ctx context.Context, request *rm.SubmitClusterRMRequest) (*rm.SubmitClusterRMResponse, error) {
+	snapshot := request.GetClusterResourceMap()
+	clusterID := snapshot.GetCluster().GetClusterId()
+	if snapshot == nil || clusterID == "" || strings.ContainsRune(clusterID, 0) {
+		return nil, status.Error(codes.InvalidArgument, "cluster_resource_map requires a nonempty cluster_id without NUL characters")
+	}
+	if err := snapshot.GetCollectedAt().CheckValid(); err != nil {
+		return nil, status.Error(codes.InvalidArgument, "a valid collected_at timestamp is required")
+	}
+	payload, err := proto.Marshal(snapshot)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "cluster_resource_map cannot be encoded")
+	}
+
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return nil, storageError(ctx, "begin submission", err)
+	}
+	defer tx.Rollback(ctx)
+
+	// Row locks cannot serialize first submissions because no latest row exists yet.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, clusterID); err != nil {
+		return nil, storageError(ctx, "lock cluster", err)
+	}
+	var counterText string
+	var previousPayload []byte
+	err = tx.QueryRow(ctx, `
+		SELECT snapshot.logical_counter::text, snapshot.payload
+		FROM public.latest_cluster_resource_maps AS latest
+		JOIN public.cluster_resource_maps AS snapshot USING (cluster_id, logical_counter)
+		WHERE latest.cluster_id = $1
+	`, clusterID).Scan(&counterText, &previousPayload)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, storageError(ctx, "read latest snapshot", err)
+	}
+	if err == nil {
+		previous, err := decodeSnapshot(clusterID, counterText, previousPayload)
+		if err != nil {
+			return nil, storageError(ctx, "decode latest snapshot", err)
+		}
+		if snapshot.LogicalCounter < previous.LogicalCounter {
+			return nil, status.Error(codes.FailedPrecondition, "logical_counter is below the cluster high-water mark")
+		}
+		if snapshot.LogicalCounter == previous.LogicalCounter {
+			if !proto.Equal(snapshot, previous) {
+				return nil, status.Error(codes.AlreadyExists, "logical_counter already identifies a different snapshot")
+			}
+			return &rm.SubmitClusterRMResponse{}, nil
+		}
+	}
+
+	// Bind counters as decimal text so values above MaxInt64 remain exact.
+	counterText = strconv.FormatUint(snapshot.LogicalCounter, 10)
+	// shortcut: history is unbounded; add cleanup once the replay retention window is defined.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO public.cluster_resource_maps (cluster_id, logical_counter, payload)
+		VALUES ($1, $2::text::numeric, $3)
+	`, clusterID, counterText, payload); err != nil {
+		return nil, storageError(ctx, "insert snapshot", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO public.latest_cluster_resource_maps (cluster_id, logical_counter)
+		VALUES ($1, $2::text::numeric)
+		ON CONFLICT (cluster_id) DO UPDATE SET logical_counter = EXCLUDED.logical_counter
+	`, clusterID, counterText); err != nil {
+		return nil, storageError(ctx, "advance latest snapshot", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, storageError(ctx, "commit submission", err)
+	}
+	return &rm.SubmitClusterRMResponse{}, nil
+}
+
+func (s *Server) GetCurrGlobalRM(ctx context.Context, _ *rm.GetCurrGlobalRMRequest) (*rm.GetCurrGlobalRMResponse, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT snapshot.cluster_id, snapshot.logical_counter::text, snapshot.payload
+		FROM public.latest_cluster_resource_maps AS latest
+		JOIN public.cluster_resource_maps AS snapshot USING (cluster_id, logical_counter)
+		WHERE snapshot.accepted_at > statement_timestamp() - ($1::bigint * interval '1 microsecond')
+		ORDER BY snapshot.cluster_id COLLATE "C"
+	`, s.clusterTimeout.Microseconds())
+	if err != nil {
+		return nil, storageError(ctx, "query current map", err)
+	}
+	global, err := readGlobalMap(rows)
+	if err != nil {
+		return nil, storageError(ctx, "read current map", err)
+	}
+	return &rm.GetCurrGlobalRMResponse{GlobalResourceMap: global}, nil
+}
+
+func (s *Server) GetPastGlobalRM(ctx context.Context, request *rm.GetPastGlobalRMRequest) (*rm.GetPastGlobalRMResponse, error) {
+	clock := request.GetVectorClock()
+	if len(clock) == 0 {
+		return &rm.GetPastGlobalRMResponse{GlobalResourceMap: &rm.GlobalResourceMap{}}, nil
+	}
+	clusterIDs := make([]string, 0, len(clock))
+	counters := make([]string, 0, len(clock))
+	for clusterID, counter := range clock {
+		if clusterID == "" || strings.ContainsRune(clusterID, 0) {
+			return nil, status.Error(codes.InvalidArgument, "vector_clock cluster IDs must be nonempty and contain no NUL characters")
+		}
+		clusterIDs = append(clusterIDs, clusterID)
+		counters = append(counters, strconv.FormatUint(counter, 10))
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT snapshot.cluster_id, snapshot.logical_counter::text, snapshot.payload
+		FROM unnest($1::text[], $2::text[]) AS requested(cluster_id, logical_counter)
+		JOIN public.cluster_resource_maps AS snapshot
+		  ON snapshot.cluster_id = requested.cluster_id
+		 AND snapshot.logical_counter = requested.logical_counter::numeric
+		ORDER BY snapshot.cluster_id COLLATE "C"
+	`, clusterIDs, counters)
+	if err != nil {
+		return nil, storageError(ctx, "query historical map", err)
+	}
+	global, err := readGlobalMap(rows)
+	if err != nil {
+		return nil, storageError(ctx, "read historical map", err)
+	}
+	if len(global.ClusterResourceMaps) != len(clock) {
+		return nil, status.Error(codes.NotFound, "one or more requested cluster snapshots are unavailable")
+	}
+	return &rm.GetPastGlobalRMResponse{GlobalResourceMap: global}, nil
+}
+
+func readGlobalMap(rows pgx.Rows) (*rm.GlobalResourceMap, error) {
+	defer rows.Close()
+	global := &rm.GlobalResourceMap{VectorClock: make(map[string]uint64)}
+	for rows.Next() {
+		var clusterID, counterText string
+		var payload []byte
+		if err := rows.Scan(&clusterID, &counterText, &payload); err != nil {
+			return nil, err
+		}
+		snapshot, err := decodeSnapshot(clusterID, counterText, payload)
+		if err != nil {
+			return nil, err
+		}
+		global.ClusterResourceMaps = append(global.ClusterResourceMaps, snapshot)
+		global.VectorClock[clusterID] = snapshot.LogicalCounter
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return global, nil
+}
+
+func decodeSnapshot(clusterID, counterText string, payload []byte) (*rm.ClusterResourceMap, error) {
+	counter, err := strconv.ParseUint(counterText, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid stored logical counter: %w", err)
+	}
+	snapshot := &rm.ClusterResourceMap{}
+	if err := proto.Unmarshal(payload, snapshot); err != nil {
+		return nil, fmt.Errorf("invalid stored protobuf: %w", err)
+	}
+	if snapshot.GetCluster().GetClusterId() != clusterID || snapshot.LogicalCounter != counter {
+		return nil, errors.New("stored snapshot does not match its cluster ID and counter")
+	}
+	return snapshot, nil
+}
+
+func storageError(ctx context.Context, operation string, err error) error {
+	if ctx.Err() != nil {
+		return status.FromContextError(ctx.Err()).Err()
+	}
+	slog.ErrorContext(ctx, "resource map storage operation failed", "operation", operation, "error", err)
+	code := codes.Internal
+	var connectionError *pgconn.ConnectError
+	if errors.As(err, &connectionError) {
+		code = codes.Unavailable
+	}
+	return status.Error(code, "resource map storage operation failed")
+}
