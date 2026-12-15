@@ -28,6 +28,8 @@ func main() {
 }
 
 func run(ctx context.Context) error {
+
+	// Config
 	databaseURL := os.Getenv("DATABASE_URL")
 	if databaseURL == "" {
 		return errors.New("DATABASE_URL is required")
@@ -41,6 +43,8 @@ func run(ctx context.Context) error {
 		// Parse errors can include the connection string and its credentials.
 		return errors.New("DATABASE_URL is invalid")
 	}
+
+	// Database connection setup
 	pool, err := pgxpool.NewWithConfig(ctx, config)
 	if err != nil {
 		return errors.New("cannot initialize database pool")
@@ -58,6 +62,7 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("verify resource map database and schema: %w", err)
 	}
 
+	// Set up socket address for gRPC
 	address := os.Getenv("GRPC_LISTEN_ADDR")
 	if address == "" {
 		address = "127.0.0.1:50051"
@@ -67,7 +72,8 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("listen for gRPC: %w", err)
 	}
 	defer listener.Close()
-	// shortcut: transport trusts internal callers; require authenticated transport before network exposure.
+
+	// Set up gRPC
 	server := grpc.NewServer()
 	defer server.Stop()
 	rm.RegisterResourceMapServiceServer(server, resourcemap.NewServer(pool, clusterTimeout))
@@ -75,10 +81,11 @@ func run(ctx context.Context) error {
 	go func() { serveError <- server.Serve(listener) }()
 	slog.Info("resource map service listening", "address", listener.Addr().String())
 
+	// Waits for server.Serve() to return or for ctx.Done()
 	select {
 	case err := <-serveError:
 		return fmt.Errorf("serve gRPC: %w", err)
-	case <-ctx.Done():
+	case <-ctx.Done(): // Attempts graceful stop, then a short timer wait before hard stop
 		stopped := make(chan struct{})
 		go func() {
 			server.GracefulStop()

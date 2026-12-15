@@ -192,9 +192,6 @@ message RankState {
 
   uint32 min_chains = 4;
   uint32 max_chains = 5;
-
-  // Include intended pending chains even before their pods exist. On scale-up,
-  // a future reservation becomes a pending chain instead of being counted twice.
   repeated ChainState chains = 6;
   WorkloadStatus status = 7;
 }

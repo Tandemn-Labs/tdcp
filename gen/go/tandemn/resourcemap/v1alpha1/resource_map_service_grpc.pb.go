@@ -34,13 +34,9 @@ const (
 type ResourceMapServiceClient interface {
 	// Submits a complete replacement snapshot, not a patch. Its identity is
 	// (cluster.cluster_id, logical_counter); collected_at does not determine order.
-	// The first snapshot or a counter above the cluster's durable high-water mark
-	// is durably stored, atomically advancing the latest snapshot and high-water
-	// mark before success is returned.
-	// At the high-water counter, identical protobuf content is a successful retry
-	// without refreshing server-side acceptance time; different content returns
-	// ALREADY_EXISTS. Lower counters return FAILED_PRECONDITION, even for retries
-	// of older snapshots. Invalid input returns INVALID_ARGUMENT.
+	// Any submission that uses the current highest logical_counter should return
+	// ALREADY_EXISTS. Lower counters return FAILED_PRECONDITION.
+	// Invalid input returns INVALID_ARGUMENT.
 	SubmitClusterRM(ctx context.Context, in *SubmitClusterRMRequest, opts ...grpc.CallOption) (*SubmitClusterRMResponse, error)
 	// Returns the latest accepted snapshot of each cluster that has not timed out.
 	// The server's configured timeout policy is evaluated at one read time using
@@ -110,13 +106,9 @@ func (c *resourceMapServiceClient) GetPastGlobalRM(ctx context.Context, in *GetP
 type ResourceMapServiceServer interface {
 	// Submits a complete replacement snapshot, not a patch. Its identity is
 	// (cluster.cluster_id, logical_counter); collected_at does not determine order.
-	// The first snapshot or a counter above the cluster's durable high-water mark
-	// is durably stored, atomically advancing the latest snapshot and high-water
-	// mark before success is returned.
-	// At the high-water counter, identical protobuf content is a successful retry
-	// without refreshing server-side acceptance time; different content returns
-	// ALREADY_EXISTS. Lower counters return FAILED_PRECONDITION, even for retries
-	// of older snapshots. Invalid input returns INVALID_ARGUMENT.
+	// Any submission that uses the current highest logical_counter should return
+	// ALREADY_EXISTS. Lower counters return FAILED_PRECONDITION.
+	// Invalid input returns INVALID_ARGUMENT.
 	SubmitClusterRM(context.Context, *SubmitClusterRMRequest) (*SubmitClusterRMResponse, error)
 	// Returns the latest accepted snapshot of each cluster that has not timed out.
 	// The server's configured timeout policy is evaluated at one read time using

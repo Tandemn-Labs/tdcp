@@ -1,7 +1,6 @@
 package resourcemap
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,8 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,7 +61,7 @@ func TestServer(t *testing.T) {
 		assertGlobalMap(t, currentMap(t, client))
 	})
 
-	t.Run("ordering retries timeout and exact replay", func(t *testing.T) {
+	t.Run("counter rejection timeout and exact replay", func(t *testing.T) {
 		resetDatabase(t, pool)
 		client := testClient(t, pool)
 		firstA := testSnapshot("a-cluster", uint64(math.MaxInt64)+1)
@@ -83,35 +82,24 @@ func TestServer(t *testing.T) {
 		}
 		assertGlobalMap(t, past.GlobalResourceMap, firstA, firstZ)
 
-		payload, err := proto.Marshal(latestA)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _, fieldLength := protowire.ConsumeField(payload)
-		if fieldLength < 0 {
-			t.Fatal("invalid test payload")
-		}
-		reordered := append(append([]byte(nil), payload[fieldLength:]...), payload[:fieldLength]...)
-		if bytes.Equal(payload, reordered) {
-			t.Fatal("test must use a different serialization of the same protobuf")
-		}
-		if _, err := pool.Exec(t.Context(), `UPDATE public.cluster_resource_maps SET payload = $1 WHERE cluster_id = 'a-cluster' AND logical_counter = $2::text::numeric`, reordered, strconv.FormatUint(math.MaxUint64, 10)); err != nil {
-			t.Fatal(err)
-		}
-		submitSnapshot(t, client, latestA)
+		_, err = client.SubmitClusterRM(t.Context(), &rm.SubmitClusterRMRequest{ClusterResourceMap: latestA})
+		requireCode(t, err, codes.AlreadyExists)
 		conflict := proto.Clone(latestA).(*rm.ClusterResourceMap)
 		conflict.Cluster.DisplayName = "different content"
 		_, err = client.SubmitClusterRM(t.Context(), &rm.SubmitClusterRMRequest{ClusterResourceMap: conflict})
 		requireCode(t, err, codes.AlreadyExists)
-		_, err = client.SubmitClusterRM(t.Context(), &rm.SubmitClusterRMRequest{ClusterResourceMap: firstA})
-		requireCode(t, err, codes.FailedPrecondition)
+		for _, older := range []*rm.ClusterResourceMap{firstA, testSnapshot("a-cluster", math.MaxUint64-1)} {
+			_, err = client.SubmitClusterRM(t.Context(), &rm.SubmitClusterRMRequest{ClusterResourceMap: older})
+			requireCode(t, err, codes.FailedPrecondition)
+		}
 
 		var before, after time.Time
 		if err := pool.QueryRow(t.Context(), `UPDATE public.cluster_resource_maps SET accepted_at = clock_timestamp() - interval '2 hours' WHERE cluster_id = 'z-cluster' RETURNING accepted_at`).Scan(&before); err != nil {
 			t.Fatal(err)
 		}
 		assertGlobalMap(t, currentMap(t, client), latestA)
-		submitSnapshot(t, client, firstZ)
+		_, err = client.SubmitClusterRM(t.Context(), &rm.SubmitClusterRMRequest{ClusterResourceMap: firstZ})
+		requireCode(t, err, codes.AlreadyExists)
 		if err := pool.QueryRow(t.Context(), `SELECT accepted_at FROM public.cluster_resource_maps WHERE cluster_id = 'z-cluster' AND logical_counter = 0`).Scan(&after); err != nil {
 			t.Fatal(err)
 		}
@@ -188,15 +176,21 @@ func TestServer(t *testing.T) {
 		workers.Wait()
 		assertGlobalMap(t, currentMap(t, clients[0]), testSnapshot("racing-cluster", 32))
 
+		var accepted atomic.Int32
 		for index := range 16 {
 			workers.Go(func() {
 				_, err := clients[index%2].SubmitClusterRM(t.Context(), &rm.SubmitClusterRMRequest{ClusterResourceMap: testSnapshot("first-retry-cluster", 1)})
-				if err != nil {
+				if err == nil {
+					accepted.Add(1)
+				} else if status.Code(err) != codes.AlreadyExists {
 					t.Errorf("concurrent first retry: %v", err)
 				}
 			})
 		}
 		workers.Wait()
+		if got := accepted.Load(); got != 1 {
+			t.Fatalf("%d identical first submissions succeeded, want 1", got)
+		}
 		var count int
 		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM public.cluster_resource_maps WHERE cluster_id = 'first-retry-cluster'`).Scan(&count); err != nil {
 			t.Fatal(err)
@@ -270,6 +264,8 @@ func TestServer(t *testing.T) {
 			if _, err := pool.Exec(t.Context(), `UPDATE public.cluster_resource_maps SET payload = $1 WHERE cluster_id = 'z-corrupt'`, payload); err != nil {
 				t.Fatal(err)
 			}
+			_, err := client.SubmitClusterRM(t.Context(), &rm.SubmitClusterRMRequest{ClusterResourceMap: testSnapshot("z-corrupt", 1)})
+			requireCode(t, err, codes.AlreadyExists)
 			current, err := client.GetCurrGlobalRM(t.Context(), &rm.GetCurrGlobalRMRequest{})
 			requireCode(t, err, codes.Internal)
 			past, err := client.GetPastGlobalRM(t.Context(), &rm.GetPastGlobalRMRequest{VectorClock: map[string]uint64{"a-valid": 1, "z-corrupt": 1}})

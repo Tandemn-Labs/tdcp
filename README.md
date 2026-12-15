@@ -34,7 +34,8 @@ size limits.
 
 - Submissions serialize per cluster across service replicas using PostgreSQL
   transaction-scoped advisory locks. Snapshot insertion and latest-pointer updates
-  commit together; identical high-water retries do not refresh acceptance time.
+  commit together. Equal counters are rejected with `ALREADY_EXISTS`; lower
+  counters are rejected with `FAILED_PRECONDITION`.
 - Current reads apply timeout filtering in one query without deleting cluster state.
 - Historical reads reconstruct exactly the supplied vector clock, regardless of
   timeout, and fail if any requested snapshot is missing.

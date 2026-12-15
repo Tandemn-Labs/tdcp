@@ -16,15 +16,14 @@ Database creation is separate because PostgreSQL forbids it inside a transaction
 
 - `cluster_resource_maps` stores immutable protobuf snapshots by cluster ID and
   logical counter. `accepted_at` is database-side acceptance time for timeout checks.
-- `latest_cluster_resource_maps` points to each cluster's latest accepted snapshot
-  and preserves its high-water mark. The foreign key prevents history cleanup from
-  deleting a snapshot still referenced as latest.
+- `latest_cluster_resource_maps` points to each cluster's latest accepted snapshot. 
+  The foreign key prevents history cleanup from deleting a snapshot still referenced as latest.
 - Submission handling must serialize writes for the same cluster, including first
   submissions, and insert the snapshot and advance its pointer in one transaction.
   Counter range constraints enforce protobuf's `uint64` bounds, not monotonicity;
-  the service must reject counter regression and conflicting retries.
+  the service rejects counters at or below the cluster's latest counter.
 - The service must validate that indexed cluster IDs and counters match their
-  protobuf payloads. Compare retries by protobuf content, not serialized bytes.
+  protobuf payloads.
 - Current reads join the two tables and filter on `accepted_at`. Timeout does not
   delete either table's rows. Historical reads fetch exact cluster/counter pairs,
   without timeout filtering, and fail if any requested snapshot is unavailable.
