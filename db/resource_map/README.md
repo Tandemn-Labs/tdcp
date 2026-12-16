@@ -3,16 +3,34 @@
 The resource map service owns the `resource_map` database in the shared
 PostgreSQL instance. Its tables use the default `public` schema.
 
-Create the database once, then apply the initial schema from the repository root:
+Install Goose and put it on `PATH`:
+
+```sh
+go install github.com/pressly/goose/v3/cmd/goose@v3.27.3
+```
+
+From the repository root, create the database once using the shared instance's
+connection settings and the service's database-owner role. The role needs
+`CREATEDB` for this step and becomes the owner of the new database.
 
 ```sh
 psql --dbname=postgres --set=ON_ERROR_STOP=on --file=db/resource_map/create_database.sql
-psql --dbname=resource_map --set=ON_ERROR_STOP=on --file=db/resource_map/schema.sql
 ```
 
-Use the shared instance's connection settings and the service's database-owner
-role. Database creation requires `CREATEDB`; the executing role owns the database.
-Database creation is separate because PostgreSQL forbids it inside a transaction.
+Before starting or upgrading the service, run Goose once per deployment. Set
+`GOOSE_DBSTRING` in the environment to the owner's PostgreSQL connection string
+for `resource_map`, without any `pool_*` settings from the service's `DATABASE_URL`.
+
+```sh
+export GOOSE_DRIVER=postgres
+goose -env none -dir db/resource_map/migrations -table public.goose_db_version up
+goose -env none -dir db/resource_map/migrations -table public.goose_db_version status
+```
+
+Goose records applied migrations in `public.goose_db_version`. The initial
+migration refuses rollback because dropping the tables would delete snapshot
+history. To add a migration, run
+`goose -dir db/resource_map/migrations -s create descriptive_name sql`.
 
 - `cluster_resource_maps` stores immutable protobuf snapshots by cluster ID and
   logical counter. `accepted_at` is database-side acceptance time for timeout checks.

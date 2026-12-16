@@ -17,6 +17,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
@@ -361,12 +363,16 @@ func testDatabase(t *testing.T) *pgxpool.Pool {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	schema, err := os.ReadFile(filepath.Join("..", "..", "db", "resource_map", "schema.sql"))
+
+	migrationDB := stdlib.OpenDBFromPool(pool)
+	defer migrationDB.Close()
+	migrations := os.DirFS(filepath.Join("..", "..", "db", "resource_map", "migrations"))
+	provider, err := goose.NewProvider(goose.DialectPostgres, migrationDB, migrations, goose.WithTableName("public.goose_db_version"))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("initialize Goose: %v", err)
 	}
-	if _, err := pool.Exec(t.Context(), string(schema)); err != nil {
-		t.Fatal(err)
+	if _, err := provider.Up(t.Context()); err != nil {
+		t.Fatalf("apply resource map migrations: %v", err)
 	}
 	return pool
 }

@@ -6,7 +6,7 @@ The Go gRPC service stores complete cluster snapshots in the dedicated
 `resource_map` PostgreSQL database and implements the contract in
 [`resource_map_service.proto`](proto/tandemn/resourcemap/v1alpha1/resource_map_service.proto).
 
-Requires Go 1.26 or newer. Initialize PostgreSQL using
+Requires Go 1.26 or newer. Create and migrate the database by following
 [`db/resource_map/README.md`](db/resource_map/README.md), then run:
 
 ```sh
@@ -22,9 +22,8 @@ not committed files.
 | `CLUSTER_TIMEOUT` | Required Go duration, at least `1us`; one shared timeout for all clusters, measured from database-side acceptance time. |
 | `GRPC_LISTEN_ADDR` | Defaults to `127.0.0.1:50051`. |
 
-Startup verifies the database tables but does not create or migrate them. `SIGINT`
-and `SIGTERM` allow up to ten seconds for graceful gRPC shutdown before active RPCs
-are canceled and the pool is closed.
+Startup verifies the database tables. `SIGINT` and `SIGTERM` allow up to ten seconds
+for graceful gRPC shutdown before active RPCs are canceled and the pool is closed.
 
 The listener has **no built-in TLS or caller authorization**. Keep it on loopback
 or behind authenticated, encrypted internal transport with authorized trusted
