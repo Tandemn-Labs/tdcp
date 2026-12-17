@@ -1,0 +1,173 @@
+name: Control plane
+
+on:
+  pull_request:
+  push:
+    tags: ['v[0-9]*']
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/tandemn-labs/resource-map
+  CHART_REGISTRY: oci://ghcr.io/tandemn-labs/charts
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check tdcp release versions
+        id: version
+        run: |
+          chart=charts/tandemn-control-plane
+          version=$(yq -r '.version' "$chart/Chart.yaml")
+          component='(0|[1-9][0-9]*)'
+          if ! [[ $version =~ ^$component\.$component\.$component$ ]]; then
+            echo "::error::Expected an X.Y.Z chart version, got $version"
+            exit 1
+          fi
+          app_version=$(yq -r '.appVersion' "$chart/Chart.yaml")
+          package_version=$(yq -p=toml -r '.project.version' resource-map/bindings/python/pyproject.toml)
+          image=$(yq -r '.resourceMap.image' "$chart/values.yaml")
+          if [[ "$app_version" != "$version" || "$package_version" != "$version" || "$image" != "$IMAGE:$version" ]]; then
+            echo "::error::Expected tdcp $version; got appVersion=$app_version, wheel=$package_version, image=$image"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version, got $GITHUB_REF_NAME"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: resource-map/go.mod
+          cache-dependency-path: resource-map/go.sum
+      - uses: bufbuild/buf-setup-action@v1.50.0
+        with:
+          version: '1.76.0'
+      - name: Check protobuf compatibility with the previous tdcp release
+        id: previous
+        run: |
+          if tag=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^); then
+            buf breaking resource-map --against ".git#tag=$tag,subdir=resource-map"
+            echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check generated Go bindings
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/protoc.zip" https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip
+          unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
+          PATH="$RUNNER_TEMP/protoc/bin:$PATH" make -C resource-map generate
+          test -z "$(git status --porcelain -- resource-map/bindings/go)"
+      - name: Test the resource map service
+        working-directory: resource-map
+        run: |
+          export PATH="$(pg_config --bindir):$PATH"
+          go vet ./...
+          go test -race ./...
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        id: image
+        with:
+          context: ./resource-map
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+          outputs: type=oci,dest=dist/resource-map.oci
+          provenance: false
+      - name: Package the chart with the image's manifest digest
+        env:
+          RESOURCE_MAP_IMAGE: ${{ env.IMAGE }}@${{ steps.image.outputs.digest }}
+        run: make chart
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and install the release wheel in a clean environment
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -m pip install -r resource-map/bindings/python/requirements-build.txt
+          make -C resource-map bindings-wheel DIST="$GITHUB_WORKSPACE/dist"
+          python -m venv "$RUNNER_TEMP/client"
+          "$RUNNER_TEMP/client/bin/pip" install dist/*.whl
+          wheel_version=$("$RUNNER_TEMP/client/bin/python" -c 'from importlib.metadata import version; print(version("tandemn-resource-map"))')
+          test "$wheel_version" = "$VERSION"
+      - uses: helm/kind-action@v1.15.2
+      - name: Test install, upgrade, and retained-volume reinstall
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS_VERSION: ${{ steps.previous.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node=$(kind get nodes --name chart-testing)
+          docker exec -i "$node" ctr -n k8s.io images import --all-platforms - < dist/resource-map.oci
+          docker exec "$node" ctr -n k8s.io images tag "$IMAGE:$VERSION" "$IMAGE@$DIGEST"
+          previous=()
+          if [[ -n "$PREVIOUS_VERSION" ]]; then
+            echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+            helm pull "$CHART_REGISTRY/tandemn-control-plane" --version "$PREVIOUS_VERSION" -d "$RUNNER_TEMP"
+            previous=("$RUNNER_TEMP/tandemn-control-plane-$PREVIOUS_VERSION.tgz")
+            previous_image=$(helm show values "${previous[0]}" | yq -r '.resourceMap.image')
+            docker exec "$node" crictl pull --creds "$GITHUB_ACTOR:$GH_TOKEN" "$previous_image"
+          fi
+          "$RUNNER_TEMP/client/bin/python" tests/chart_smoke.py "dist/tandemn-control-plane-$VERSION.tgz" "${previous[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-wheel
+          path: dist/*.whl
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type == 'tag'
+        with:
+          name: control-plane
+          path: |
+            dist/resource-map.oci
+            dist/*.tgz
+
+  publish-wheel:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-wheel
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [build, publish-wheel]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag the resource-map Go module at the bundle release commit
+        run: git push origin "HEAD:refs/tags/resource-map/$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v4
+        with:
+          name: control-plane
+          path: dist
+      - name: Publish the tested image, then the chart
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y skopeo
+          echo "$GH_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          skopeo copy --all --preserve-digests oci-archive:dist/resource-map.oci "docker://$IMAGE:$VERSION"
+          echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm push "dist/tandemn-control-plane-$VERSION.tgz" "$CHART_REGISTRY"

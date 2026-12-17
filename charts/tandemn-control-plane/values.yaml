@@ -1,0 +1,11 @@
+resourceMap:
+  # The release workflow replaces this tag with the tested image digest before packaging.
+  image: ghcr.io/tandemn-labs/resource-map:0.1.0
+  clusterTimeout: 2m
+
+postgresql:
+  image: docker.io/library/postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
+  storageSize: 10Gi
+  storageClassName: ""
+  existingClaim: ""
+  existingSecret: ""

@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package tandemn.resourcemap.v1alpha1;
+
+import "tandemn/resourcemap/v1alpha1/global_resource_map.proto";
+import "tandemn/resourcemap/v1alpha1/resource_map.proto";
+
+option go_package = "github.com/Tandemn-Labs/tdcp/resource-map/bindings/go/v1alpha1;resourcemapv1alpha1";
+
+// Cluster operators own durable logical counters that strictly increase across
+// restarts and leadership changes. Both read RPCs return a present global map,
+// with snapshots sorted by cluster.cluster_id, including for an empty view.
+service ResourceMapService {
+  // Submits a complete replacement snapshot, not a patch. Its identity is
+  // (cluster.cluster_id, logical_counter); collected_at does not determine order.
+  // Any submission that uses the current highest logical_counter should return
+  // ALREADY_EXISTS. Lower counters return FAILED_PRECONDITION.
+  // Invalid input returns INVALID_ARGUMENT.
+  rpc SubmitClusterRM(SubmitClusterRMRequest) returns (SubmitClusterRMResponse);
+
+  // Returns the latest accepted snapshot of each cluster that has not timed out.
+  // The server's configured timeout policy is evaluated at one read time using
+  // server-side acceptance times, not operator-supplied collected_at timestamps.
+  // Membership, snapshot payloads, and vector_clock come from one consistent
+  // service view; the underlying cluster observations are independently collected.
+  // Timeout removes a cluster from current membership only, retaining its history
+  // and high-water mark. Reappearance requires a higher-counter submission.
+  rpc GetCurrGlobalRM(GetCurrGlobalRMRequest) returns (GetCurrGlobalRMResponse);
+
+  // Reconstructs exactly the requested vector_clock, ignoring current membership
+  // and timeout. Includes only requested clusters at their requested counters,
+  // with the same vector_clock; newer snapshots are never substituted.
+  // Returns NOT_FOUND if any requested snapshot is absent or no longer retained,
+  // never a partial result. Empty cluster IDs or IDs containing NUL return
+  // INVALID_ARGUMENT.
+  // An empty clock returns an empty global map. The requested combination need
+  // not have been returned by a prior read. Replay preserves protobuf content,
+  // not byte-identical serialization.
+  rpc GetPastGlobalRM(GetPastGlobalRMRequest) returns (GetPastGlobalRMResponse);
+}
+
+message SubmitClusterRMRequest {
+  // Required, with a nonempty cluster.cluster_id and a present, valid collected_at.
+  // Cluster IDs must not contain NUL, which PostgreSQL text cannot store.
+  ClusterResourceMap cluster_resource_map = 1;
+}
+
+message SubmitClusterRMResponse {}
+
+message GetCurrGlobalRMRequest {}
+
+message GetCurrGlobalRMResponse {
+  GlobalResourceMap global_resource_map = 1;
+}
+
+message GetPastGlobalRMRequest {
+  // Exact cluster membership and snapshot counters to reconstruct.
+  // An empty clock identifies an empty global resource map.
+  map<string, uint64> vector_clock = 1;
+}
+
+message GetPastGlobalRMResponse {
+  GlobalResourceMap global_resource_map = 1;
+}

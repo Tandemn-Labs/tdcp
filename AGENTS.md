@@ -20,6 +20,10 @@ Context about Tandemn software is at tandemn.md
 
 ## Repo-specific guide
 
-This repo is for the Tandemn control plane, a K8s installable component for customers to install into any K8s cluster that they choose to run as the global planner surface. This control plane also includes a PostgreSQL database instance shared among all services, with each service owning a database and schema within the shared instance. The key services in the control plane are: Koi, resource map service, chunk manager (for batched jobs), and a shared PostgreSQL instance.
+This repo is for the Tandemn control plane (tdcp), a K8s installable bundle for customers to install into any K8s cluster chosen to be the global planner surface. It bundles a few services, including the resource map service, chunk manager service, and the Koi planner. The bundle also includes a PostgreSQL database instance shared among all services, with each service owning its own database and schema within the shared instance. Koi sits in a different repo but is distributed as part of this bundle.
 
-Resource map service: This service ingests cluster-level resource maps from individual clusters, and produces a concatenated global resource map when queried by Koi. It uses gRPC.
+The whole tdcp uses one version, rather than individual versioning for each service. 
+
+### Resource map service
+A gRPC service that ingests cluster-level live resource maps from individual clusters, and produces a concatenated global resource map when queried by Koi.
+- Generates gRPC bindings for both Go and Python, published as part of tdcp's release

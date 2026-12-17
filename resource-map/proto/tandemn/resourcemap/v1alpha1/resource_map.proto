@@ -1,0 +1,242 @@
+// Best-effort single-cluster snapshot for Koi. Capacity is grouped by node type;
+// anonymous occupancy entries preserve fragmentation without naming machines.
+// Job and cluster IDs are global. Pool IDs are cluster-local; node-type IDs are
+// pool-local, rank IDs are job-local, and chain IDs are rank-local.
+
+syntax = "proto3";
+
+package tandemn.resourcemap.v1alpha1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/Tandemn-Labs/tdcp/resource-map/bindings/go/v1alpha1;resourcemapv1alpha1";
+
+// -----------------------------------------------------------------------------
+// Single-cluster snapshot + topology info + installed capabilities
+// -----------------------------------------------------------------------------
+
+message ClusterResourceMap {
+  ClusterIdentity cluster = 1;
+  google.protobuf.Timestamp collected_at = 2;
+  uint64 logical_counter = 3;
+  uint64 current_tick = 4; // I.e. the latest plan-id seen (doesn't have to be reconciled)
+
+  // Main 2 top-level structures
+  repeated CapacityPool capacity_pools = 5;
+  repeated JobState jobs = 6;
+
+  // Optional fabric topology
+  repeated Fabric fabrics = 7;
+  repeated FabricLink links = 8;
+
+  // Other capability info of the cluster
+  // InstalledComponent is like dynamo, llm-d, prometheus etc
+  repeated InstalledComponent installed_components = 9;
+  // ApiResource is what concrete CRDs are installed and what version
+  repeated ApiResource api_resources = 10;
+}
+
+message ClusterIdentity {
+  string cluster_id = 1;
+  string display_name = 2;
+  string provider = 3;
+  string region = 4;
+}
+
+// Note: It remains to see how we will really populate and use Fabric + FabricLink
+message Fabric {
+  string id = 1; // A key used in NodeType
+  string transport = 2;
+  bool rdma_ready = 3;
+  optional uint64 bandwidth_per_node_bps = 4;
+  optional uint64 round_trip_latency_ns = 5;
+}
+
+// Directed connectivity between fabrics in this cluster.
+message FabricLink {
+  string from_fabric_id = 1;
+  string to_fabric_id = 2;
+  optional uint64 bandwidth_bps = 3;
+  optional uint64 round_trip_latency_ns = 4;
+}
+
+// Installed software, e.g. Dynamo, llm-d, LWS etc
+message InstalledComponent {
+  string name = 1;
+  string version = 2;
+}
+
+// CRD types that are available
+message ApiResource {
+  string group = 1;
+  string kind = 2;
+  repeated string served_versions = 3;
+}
+
+// -----------------------------------------------------------------------------
+// Capacity pools: node-type capacity and current occupancy.
+// -----------------------------------------------------------------------------
+
+// The CapacityPool message is made to be loosely defined and allow for arbitrary /
+// different pool types to be made in the future, be it based on quota, based on teams
+// etc. Each CapacityPool contains a list of instance / node types.
+// If in a primitive deployment, there is no need to split capacity into different pools,
+// all node types can be put into one "default" pool
+message CapacityPool {
+  string id = 1;
+
+  // Configured pool-wide bounds across all node types.
+  optional uint32 min_nodes = 2;
+  optional uint32 max_nodes = 3;
+  optional uint32 max_accelerators = 4;
+
+  repeated NodeType node_types = 5;
+}
+
+message NodeType {
+  string id = 1;
+  string instance_type = 2;
+  string accelerator_model = 3;
+  uint32 accelerators_per_node = 4;
+
+  // All existing nodes, including nodes with accelerators already allocated
+  uint32 total_count = 5;
+  string price_per_node_hour = 6;
+  AvailabilityModel availability_model = 7;
+
+  // References Fabric.id in this cluster
+  optional string fabric_id = 8;
+  string intra_node_interconnect = 9;
+
+  // One anonymous entry for each node that actually has some bound pods
+  // The remaining total_count - in_use.size() nodes are fully idle before
+  // accounting for reservations.
+  repeated NodeOccupancy in_use = 10;
+
+  // Future chain-shaped demands on the remaining capacity
+  // Mostly for accounting, these reservations aren't actually real pods yet
+  repeated AutoscalingReservation reserved_for_autoscaling = 11;
+}
+
+enum AvailabilityModel {
+  AVAILABILITY_MODEL_UNSPECIFIED = 0;
+  AVAILABILITY_MODEL_ON_DEMAND = 1; // Not-guaranteed provisioning, but no preemption
+  AVAILABILITY_MODEL_INTERRUPTIBLE = 2; // Not guaranteed provisioning, with preemption
+  AVAILABILITY_MODEL_QUEUED = 3; // Not guaranteed provisioning, Some wait before provision, no-preemption
+  AVAILABILITY_MODEL_RESERVED = 4; // Guaranteed provisioning, no preemption, might expire
+  AVAILABILITY_MODEL_FIXED_ASSET = 5; // Guaranteed provisioning, no preemption, never expire
+}
+
+message NodeOccupancy {
+  // All allocations in this entry are on the same anonymous node. A chain may
+  // have several pods here, or its pods may occur in several different NodeOccupancy
+  // entries.
+  // Can also take into account pods not belonging to Tandemn
+  repeated PodAllocation allocations = 1;
+}
+
+// Special case for pods not belonging to Tandemn but still have resources allocated
+// job/rank/chain will say "external". pod_index can be 0.
+message PodAllocation {
+  string job_id = 1;
+  string rank_id = 2;
+  string chain_id = 3;
+
+  // Index into the referenced rank's pod_requirements.
+  // I.e. In a multi-pod chain, this is the pod index in that list of pods
+  uint32 pod_index = 4;
+
+  // Count assigned to the pod, even while it is starting or draining. One pod
+  // allocation is indivisible across nodes; it appears in one occupancy entry.
+  uint32 accelerator_count = 5;
+}
+
+message AutoscalingReservation {
+  string job_id = 1;
+  string rank_id = 2;
+
+  // Future chains, excluding every chain already in RankState.chains, whether
+  // pending or running.
+  // On this node type, reserve this many copies of each matching PodRequirement.
+  // The pod_requirements here are duplicated from RankState for ease of computation
+  uint32 additional_chains = 3;
+  repeated PodRequirement pod_requirements = 4;
+}
+
+// -----------------------------------------------------------------------------
+// Observed work: Job -> Rank -> Chain -> accelerator-bearing pods.
+// -----------------------------------------------------------------------------
+
+message JobState {
+  string job_id = 1;
+  WorkloadKind workload_kind = 2;
+  repeated RankState ranks = 3;
+  WorkloadStatus status = 4;
+}
+
+enum WorkloadKind {
+  WORKLOAD_KIND_UNSPECIFIED = 0;
+  WORKLOAD_KIND_ONLINE = 1;
+  WORKLOAD_KIND_BATCH = 2;
+}
+
+message RankState {
+  string rank_id = 1;
+  RuntimeConfig runtime = 2;
+
+  // One entry per accelerator-bearing pod in ONE complete chain. For example,
+  // TP=4 is [4]; TP=4, PP=3 is [4, 4, 4]. These are not replica counts.
+  // Different pods of a chain may share a node when they fit, or occupy
+  // separate nodes.
+  repeated PodRequirement pod_requirements = 3;
+
+  uint32 min_chains = 4;
+  uint32 max_chains = 5;
+  repeated ChainState chains = 6;
+  WorkloadStatus status = 7;
+}
+
+message RuntimeConfig {
+  string framework = 1;
+  string framework_version = 2;
+  string engine = 3;
+  string engine_version = 4;
+}
+
+message PodRequirement {
+  string pool_id = 1;
+  string node_type_id = 2;
+  uint32 accelerator_count = 3;
+}
+
+message ChainState {
+  string chain_id = 1;
+
+  // One state per rank pod requirement, including pods not yet created.
+  repeated PodState pods = 2;
+  WorkloadStatus status = 3;
+}
+
+message PodState {
+  uint32 pod_index = 1;
+
+  // Lifecycle of the logical pod described by the rank's requirement. Pending
+  // includes not-yet-created pods. NodeOccupancy records indicate allocation:
+  // an unallocated pending pod still needs its footprint; an allocated starting
+  // pod already consumes capacity. Future-chain reservations exclude both.
+  WorkloadStatus status = 2;
+}
+
+message WorkloadStatus {
+  WorkloadPhase phase = 1;
+  string reason = 2;
+  string message = 3;
+}
+
+enum WorkloadPhase {
+  WORKLOAD_PHASE_UNSPECIFIED = 0;
+  WORKLOAD_PHASE_UNBOUND = 1; // Any state in which the pod isn't bound
+  WORKLOAD_PHASE_STARTING = 2; // Any state where its bound, but not ready
+  WORKLOAD_PHASE_RUNNING = 3; // Ready / running
+  WORKLOAD_PHASE_FAILED = 4; // Any errors, after being bound
+}

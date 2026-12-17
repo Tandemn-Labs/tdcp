@@ -1,0 +1,51 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: rm-{{ .Release.Name }}
+spec:
+  selector:
+    app.kubernetes.io/name: resource-map
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  ports:
+    - name: grpc
+      port: 50051
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rm-{{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: resource-map
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: resource-map
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        - name: check-schema
+          image: {{ .Values.resourceMap.image | quote }}
+          args: ["check-schema"]
+          env:
+            {{- include "tdcp.resourceMapDatabaseEnv" . | nindent 12 }}
+      containers:
+        - name: resource-map
+          image: {{ .Values.resourceMap.image | quote }}
+          env:
+            {{- include "tdcp.resourceMapDatabaseEnv" . | nindent 12 }}
+            - name: CLUSTER_TIMEOUT
+              value: {{ .Values.resourceMap.clusterTimeout | quote }}
+            - name: GRPC_LISTEN_ADDR
+              value: ":50051"
+          ports:
+            - name: grpc
+              containerPort: 50051
+          readinessProbe:
+            tcpSocket:
+              port: grpc
+            periodSeconds: 3

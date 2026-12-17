@@ -1,0 +1,56 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-m{{ .Release.Revision }}
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      initContainers:
+        - name: provision-database
+          image: {{ .Values.postgresql.image | quote }}
+          env:
+            - name: PGHOST
+              value: pg-{{ .Release.Name }}
+            - name: PGUSER
+              value: postgres
+            - name: PGDATABASE
+              value: postgres
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tdcp.credentials" . | quote }}
+                  key: postgres-password
+            - name: RESOURCE_MAP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tdcp.credentials" . | quote }}
+                  key: resource-map-password
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              until pg_isready -q; do sleep 2; done
+              exec psql -X --set=ON_ERROR_STOP=on <<'SQL'
+              \getenv owner_password RESOURCE_MAP_PASSWORD
+              SELECT pg_advisory_lock(hashtextextended('tdcp:provision:resource_map', 0));
+              SELECT format('CREATE ROLE resource_map_owner LOGIN PASSWORD %L', :'owner_password')
+                WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'resource_map_owner') \gexec
+              SELECT 'CREATE DATABASE resource_map OWNER resource_map_owner'
+                WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'resource_map') \gexec
+              DO $ownership$
+              BEGIN
+                IF (SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'resource_map') <> 'resource_map_owner' THEN
+                  RAISE EXCEPTION 'Existing resource_map database has a different owner';
+                END IF;
+              END;
+              $ownership$;
+              SQL
+      containers:
+        - name: migrate
+          image: {{ .Values.resourceMap.image | quote }}
+          args: ["migrate"]
+          env:
+            {{- include "tdcp.resourceMapDatabaseEnv" . | nindent 12 }}

@@ -1,14 +1,16 @@
-.PHONY: generate
+.PHONY: chart
 
-generate:
+DIST ?= $(CURDIR)/dist
+export RESOURCE_MAP_IMAGE
+
+chart:
 	@set -eu; \
-	tools=$$(mktemp -d); \
-	trap 'rm -f "$$tools/protoc-gen-go" "$$tools/protoc-gen-go-grpc"; rmdir "$$tools"' EXIT; \
-	GOBIN="$$tools" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12; \
-	GOBIN="$$tools" go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2; \
-	protoc --proto_path=proto \
-		--plugin=protoc-gen-go="$$tools/protoc-gen-go" \
-		--plugin=protoc-gen-go-grpc="$$tools/protoc-gen-go-grpc" \
-		--go_out=. --go_opt=module=tandemn.com/tdcp \
-		--go-grpc_out=. --go-grpc_opt=module=tandemn.com/tdcp \
-		$(wildcard proto/tandemn/resourcemap/v1alpha1/*.proto)
+	printf '%s\n' "$$RESOURCE_MAP_IMAGE" | grep -Eq '^[^@[:space:]]+@sha256:[0-9a-f]{64}$$' || \
+		{ echo "Set RESOURCE_MAP_IMAGE to the full image reference with its sha256 digest" >&2; exit 1; }; \
+	stage=$$(mktemp -d); \
+	trap 'rm -r "$$stage"' EXIT; \
+	cp -R charts/tandemn-control-plane "$$stage/"; \
+	chart="$$stage/tandemn-control-plane"; \
+	yq -i '.resourceMap.image = strenv(RESOURCE_MAP_IMAGE)' "$$chart/values.yaml"; \
+	helm lint --strict "$$chart"; \
+	helm package "$$chart" --destination "$(abspath $(DIST))"
