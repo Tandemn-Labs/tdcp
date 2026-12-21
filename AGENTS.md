@@ -17,12 +17,13 @@ Context about Tandemn software is at tandemn.md
 
 ### Repository Boundaries
 - Do not commit credentials, .env files, generated caches, local Docker volumes, or large artifacts.
+- Most md files are human-written and human-read, don't edit them but highlight it when code changes make their contents inaccurate.
 
 ## Repo-specific guide
 
 This repo is for the Tandemn control plane (tdcp), a K8s installable bundle for customers to install into any K8s cluster chosen to be the global planner surface. It bundles a few services, including the resource map service, chunk manager service, and the Koi planner. The bundle also includes a PostgreSQL database instance shared among all services, with each service owning its own database and schema within the shared instance. Koi sits in a different repo but is distributed as part of this bundle.
 
-The whole tdcp uses one version, rather than individual versioning for each service. 
+The whole tdcp uses one version, rather than individual versioning for each service. Each service gets their own subdirectory, tdcp-wide files are found at the root, like the Helm chart.
 
 ### Resource map service
 A gRPC service that ingests cluster-level live resource maps from individual clusters, and produces a concatenated global resource map when queried by Koi.

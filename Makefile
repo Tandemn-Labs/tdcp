@@ -3,6 +3,7 @@
 DIST ?= $(CURDIR)/dist
 export RESOURCE_MAP_IMAGE
 
+# Package everything into a Helm chart, produce a .tar.gz Helm chart compressed tarball
 chart:
 	@set -eu; \
 	printf '%s\n' "$$RESOURCE_MAP_IMAGE" | grep -Eq '^[^@[:space:]]+@sha256:[0-9a-f]{64}$$' || \

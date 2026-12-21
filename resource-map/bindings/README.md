@@ -1,8 +1,6 @@
 # Resource map client releases
 
-The `.proto` files under `resource-map/proto/tandemn/resourcemap/` are the shared contract.
-The resource-map Go module and the Python wheel ship with every tdcp release, including
-chart-only changes. `v1alpha1` identifies the API; `vX.Y.Z` identifies the tdcp release.
+The resource-map Go module and the Python wheel ship with every tdcp release. `v1alpha1` identifies the API; `vX.Y.Z` identifies the tdcp release.
 
 1. From `resource-map/`, regenerate the checked-in Go package with `make generate` (protoc 36.2).
 2. To build the wheel locally, install the build requirements in a Python 3.10+
@@ -24,8 +22,7 @@ go get github.com/Tandemn-Labs/tdcp/resource-map/bindings/go/v1alpha1@v0.1.0
 import rm "github.com/Tandemn-Labs/tdcp/resource-map/bindings/go/v1alpha1"
 ```
 
-Construct the client with `rm.NewResourceMapServiceClient(conn)`. If the repository
-is private, the consumer needs Git read access and `GOPRIVATE` covering `github.com/Tandemn-Labs/tdcp`.
+Construct the client with `rm.NewResourceMapServiceClient(conn)`.
 
 **Python Koi**:
 

@@ -11,6 +11,7 @@ import (
 	"github.com/pressly/goose/v3/lock"
 )
 
+// Handles the migrate | check-schema entrypoints of the main resource-map image
 func runSchemaCommand(ctx context.Context, config *pgx.ConnConfig, command string) error {
 	if command == "check-schema" {
 		// Goose normally creates its version table on first use. Only the migration Job may do that.
@@ -28,6 +29,9 @@ func runSchemaCommand(ctx context.Context, config *pgx.ConnConfig, command strin
 	if err != nil {
 		return err
 	}
+
+	// `check-schema` case
+	// Gets goose to check if there are pending migrations
 	if command == "check-schema" {
 		pending, err := provider.HasPending(ctx)
 		if err != nil {
@@ -38,6 +42,8 @@ func runSchemaCommand(ctx context.Context, config *pgx.ConnConfig, command strin
 		}
 		return nil
 	}
+
+	// `migrate` case, just does a `goose up`
 	_, err = provider.Up(ctx)
 	return err
 }

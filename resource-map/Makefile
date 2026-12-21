@@ -5,6 +5,8 @@ DIST ?= $(CURDIR)/dist
 GO_MODULE := github.com/Tandemn-Labs/tdcp/resource-map
 RESOURCE_MAP_PROTOS := $(wildcard proto/tandemn/resourcemap/v1alpha1/*.proto)
 
+# Generate the go bindings
+# The protoc version is pinned in the GitHub workflow
 generate:
 	@set -eu; \
 	tools=$$(mktemp -d); \
@@ -18,12 +20,13 @@ generate:
 		--go-grpc_out=. --go-grpc_opt=module=$(GO_MODULE) \
 		$(RESOURCE_MAP_PROTOS)
 
+# Generate python wheel
 bindings-wheel:
 	@set -eu; \
 	stage=$$(mktemp -d); \
 	trap 'rm -r "$$stage"' EXIT; \
 	cp bindings/python/pyproject.toml bindings/README.md "$$stage"; \
-	$(PYTHON) -m grpc_tools.protoc -I proto --python_out="$$stage" $(RESOURCE_MAP_PROTOS); \
+	$(PYTHON) -m grpc_tools.protoc -I proto --python_out="$$stage" --pyi_out="$$stage" $(RESOURCE_MAP_PROTOS); \
 	$(PYTHON) -m grpc_tools.protoc -I proto --grpc_python_out="$$stage" \
 		proto/tandemn/resourcemap/v1alpha1/resource_map_service.proto; \
 	$(PYTHON) -m build --wheel --outdir "$(abspath $(DIST))" "$$stage"

@@ -13,13 +13,12 @@ helm upgrade --install tandemn oci://ghcr.io/tandemn-labs/charts/tandemn-control
 `rm-tandemn:50051` is the gRPC endpoint in that namespace. The Service is
 cluster-internal; cross-cluster operators need authenticated, encrypted transport
 with authorized callers. The resource-map listener itself provides neither TLS
-nor caller authorization. For private GHCR packages, the installer needs chart
-pull access and the namespace's default ServiceAccount needs image pull access.
+nor caller authorization.
 
 ### Database lifecycle
 
 On a fresh install, Helm creates the `pg-auth-tandemn` Secret and the
-StatefulSet requests a 10 GiB claim (`data-pg-tandemn-0`). To provide credentials
+StatefulSet requests a 100 GiB claim (`data-pg-tandemn-0`). To provide credentials
 yourself, set `postgresql.existingSecret` to a Secret in the same namespace with
 keys `postgres-password` and `resource-map-password`. Use this option with
 offline templating tools: reusing generated credentials uses Helm's live `lookup`.

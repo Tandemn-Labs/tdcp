@@ -49,7 +49,7 @@ spec:
               $ownership$;
               SQL
       containers:
-        - name: migrate
+        - name: migrate # Invokes rm image with the `migrate` command
           image: {{ .Values.resourceMap.image | quote }}
           args: ["migrate"]
           env:

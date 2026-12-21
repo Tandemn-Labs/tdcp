@@ -24,9 +24,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      # This step extracts the release version from Chart.yaml, and check that other components match
+      # Other components: Chart appVersion, rm python release version, rm image tag
       - name: Check tdcp release versions
         id: version
         run: |
+          # Extract version from the Chart.yaml
           chart=charts/tandemn-control-plane
           version=$(yq -r '.version' "$chart/Chart.yaml")
           component='(0|[1-9][0-9]*)'
@@ -34,6 +38,8 @@ jobs:
             echo "::error::Expected an X.Y.Z chart version, got $version"
             exit 1
           fi
+
+          # Check that the version matches in the other components
           app_version=$(yq -r '.appVersion' "$chart/Chart.yaml")
           package_version=$(yq -p=toml -r '.project.version' resource-map/bindings/python/pyproject.toml)
           image=$(yq -r '.resourceMap.image' "$chart/values.yaml")
@@ -47,13 +53,19 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           mkdir -p dist
+
+      # Setup go dev toolchain with rm's go.mod + go.sum
       - uses: actions/setup-go@v5
         with:
           go-version-file: resource-map/go.mod
           cache-dependency-path: resource-map/go.sum
+
       - uses: bufbuild/buf-setup-action@v1.50.0
         with:
           version: '1.76.0'
+      
+      # Checks that the rm protobuf has no breaking changes
+      # Also saves the previous version Git tag to $GITHUB_OUTPUT
       - name: Check protobuf compatibility with the previous tdcp release
         id: previous
         run: |
@@ -61,19 +73,25 @@ jobs:
             buf breaking resource-map --against ".git#tag=$tag,subdir=resource-map"
             echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           fi
+
+      # Rerun rm go bindings generate to compare against committed ones
       - name: Check generated Go bindings
         run: |
           curl -fsSLo "$RUNNER_TEMP/protoc.zip" https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip
           unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
           PATH="$RUNNER_TEMP/protoc/bin:$PATH" make -C resource-map generate
           test -z "$(git status --porcelain -- resource-map/bindings/go)"
+      
       - name: Test the resource map service
         working-directory: resource-map
         run: |
           export PATH="$(pg_config --bindir):$PATH"
           go vet ./...
           go test -race ./...
+
       - uses: docker/setup-buildx-action@v3
+      
+      # Build the rm OCI image
       - uses: docker/build-push-action@v6
         id: image
         with:
@@ -82,13 +100,19 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
           outputs: type=oci,dest=dist/resource-map.oci
           provenance: false
+      
+      # Helm chart
       - name: Package the chart with the image's manifest digest
         env:
           RESOURCE_MAP_IMAGE: ${{ env.IMAGE }}@${{ steps.image.outputs.digest }}
         run: make chart
+
+      
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      # Python bindings for rm 
       - name: Build and install the release wheel in a clean environment
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -99,7 +123,10 @@ jobs:
           "$RUNNER_TEMP/client/bin/pip" install dist/*.whl
           wheel_version=$("$RUNNER_TEMP/client/bin/python" -c 'from importlib.metadata import version; print(version("tandemn-resource-map"))')
           test "$wheel_version" = "$VERSION"
+      
+      # Sets up Helm, kubectl, kind
       - uses: helm/kind-action@v1.15.2
+      
       - name: Test install, upgrade, and retained-volume reinstall
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
@@ -119,10 +146,12 @@ jobs:
             docker exec "$node" crictl pull --creds "$GITHUB_ACTOR:$GH_TOKEN" "$previous_image"
           fi
           "$RUNNER_TEMP/client/bin/python" tests/chart_smoke.py "dist/tandemn-control-plane-$VERSION.tgz" "${previous[@]}"
+      
       - uses: actions/upload-artifact@v4
         with:
           name: python-wheel
           path: dist/*.whl
+      
       - uses: actions/upload-artifact@v4
         if: github.ref_type == 'tag'
         with:
@@ -154,12 +183,18 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v4
+
+      # Add the resource-map/vX.Y.Z tag
+      # resource-map/go.mod is a nested Go module
       - name: Tag the resource-map Go module at the bundle release commit
         run: git push origin "HEAD:refs/tags/resource-map/$GITHUB_REF_NAME"
+      
       - uses: actions/download-artifact@v4
         with:
           name: control-plane
           path: dist
+      
+
       - name: Publish the tested image, then the chart
         env:
           GH_TOKEN: ${{ github.token }}

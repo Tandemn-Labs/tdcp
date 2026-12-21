@@ -1,6 +1,6 @@
 apiVersion: v2
 name: tandemn-control-plane
-description: Tandemn resource map service and its shared PostgreSQL instance
+description: Tandemn's planner (Koi), supporting services (resource map service, chunk manager) and the shared PostgreSQL instance
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
