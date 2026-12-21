@@ -7,7 +7,7 @@ Most files at the root of the repository are shared / tdcp-wide. This includes t
 - Makefile - `make` commands for generating the python and Go bindings. The commands in here can be manually run, but are usually invoked from the release workflow
 - Dockerfile - Builds only the image for the resource-map service
 - bindings/ - Directory to hold most things related to the bindings
-    - bindings/go/ - Directly contains the gRPC client stubs. External users (e.g. the cluster-operator) imports the whole resource-map module rather than a client/stubs only module. The downside is that the module dependencies of the service itself (e.g. database connection packages) will be included when the external Go program resolves its dependencies. Also requires an additional Git tag of e.g. `resource-map/v0.1.0`
+    - bindings/go/ - Directly contains the gRPC client stubs. External users (e.g. the cluster-operator) imports the whole resource-map module rather than a client/stubs only module. The downside is that the module dependencies of the service itself (e.g. database connection packages) will be included when the external Go program resolves its dependencies. Also requires an additional Git tag of e.g. `resource-map/v0.0.1`
     - bindings/python/ - Files to aid in generating the python wheel
 
 - cmd/resource-map/migrate.go - Additional file with the `runSchemaCommand` function, called from `main`, handles the separate entrypoints of `migrate|check-schema`. (1 Docker image)

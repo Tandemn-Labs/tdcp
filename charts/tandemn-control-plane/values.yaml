@@ -1,6 +1,6 @@
 resourceMap:
   # The release workflow replaces this tag with the tested image digest before packaging.
-  image: ghcr.io/tandemn-labs/resource-map:0.1.0
+  image: ghcr.io/tandemn-labs/resource-map:0.0.1
   clusterTimeout: 2m
 
 postgresql:

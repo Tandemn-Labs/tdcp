@@ -15,7 +15,7 @@ The resource-map Go module and the Python wheel ship with every tdcp release. `v
 **Go operator** (Go 1.26+):
 
 ```sh
-go get github.com/Tandemn-Labs/tdcp/resource-map/bindings/go/v1alpha1@v0.1.0
+go get github.com/Tandemn-Labs/tdcp/resource-map/bindings/go/v1alpha1@v0.0.1
 ```
 
 ```go
@@ -27,7 +27,7 @@ Construct the client with `rm.NewResourceMapServiceClient(conn)`.
 **Python Koi**:
 
 ```sh
-pip install tandemn-resource-map==0.1.0
+pip install tandemn-resource-map==0.0.1
 ```
 
 ```python

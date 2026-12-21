@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tandemn-resource-map"
-version = "0.1.0"
+version = "0.0.1"
 description = "Generated protobuf messages and gRPC client for the Tandemn resource map service"
 readme = "README.md"
 requires-python = ">=3.10"

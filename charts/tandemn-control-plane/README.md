@@ -7,7 +7,7 @@ is set). For a published release:
 
 ```sh
 helm upgrade --install tandemn oci://ghcr.io/tandemn-labs/charts/tandemn-control-plane \
-  --version 0.1.0 --namespace tandemn --create-namespace --wait --wait-for-jobs
+  --version 0.0.1 --namespace tandemn --create-namespace --wait --wait-for-jobs
 ```
 
 `rm-tandemn:50051` is the gRPC endpoint in that namespace. The Service is
@@ -55,7 +55,7 @@ One root Git tag `vX.Y.Z` releases the Go module, Python wheel, resource-map
 image, and Helm chart together. In the release PR, set `version` and `appVersion`
 in `Chart.yaml`, the `resourceMap.image` tag in `values.yaml`, and `project.version`
 in `resource-map/bindings/python/pyproject.toml` to the same `X.Y.Z`. After merging, push the
-matching tag (for example, `v0.1.0`). Use this procedure for chart-only changes too.
+matching tag (for example, `v0.0.1`). Use this procedure for chart-only changes too.
 
 `.github/workflows/control-plane.yml` checks the versions, generated Go bindings,
 and protobuf compatibility. It builds the Linux amd64/arm64 image, pins its
