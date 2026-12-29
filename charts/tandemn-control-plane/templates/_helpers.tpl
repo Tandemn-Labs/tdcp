@@ -11,3 +11,13 @@
       name: {{ include "tdcp.credentials" . | quote }}
       key: resource-map-password
 {{- end -}}
+
+{{- define "tdcp.koiDatabaseEnv" -}}
+- name: DATABASE_URL
+  value: "postgres://koi_owner@pg-{{ .Release.Name }}/koi?sslmode=disable"
+- name: PGPASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "tdcp.credentials" . | quote }}
+      key: koi-password
+{{- end -}}

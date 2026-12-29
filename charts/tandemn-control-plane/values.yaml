@@ -3,9 +3,18 @@ resourceMap:
   image: ghcr.io/tandemn-labs/resource-map:0.0.1
   clusterTimeout: 2m
 
+# Database setup only. Supply a Koi image with --migrate and --seed-catalogs.
+koi:
+  enabled: false
+  image: ""
+  catalogs:
+    # Insert missing example rows after migration on each install or upgrade.
+    seedExamples: false
+
 postgresql:
   image: docker.io/library/postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
   storageSize: 100Gi
   storageClassName: ""
   existingClaim: ""
+  # Requires postgres-password, resource-map-password and, when enabled, koi-password.
   existingSecret: ""

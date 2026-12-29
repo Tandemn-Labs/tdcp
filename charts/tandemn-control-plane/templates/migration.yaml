@@ -1,3 +1,4 @@
+{{- $koi := .Values.koi | default dict -}}
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -29,6 +30,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "tdcp.credentials" . | quote }}
                   key: resource-map-password
+            {{- if $koi.enabled }}
+            - name: KOI_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tdcp.credentials" . | quote }}
+                  key: koi-password
+            {{- end }}
           command: ["/bin/sh", "-ec"]
           args:
             - |
@@ -47,10 +55,39 @@ spec:
                 END IF;
               END;
               $ownership$;
+              {{- if $koi.enabled }}
+              \getenv owner_password KOI_PASSWORD
+              SELECT pg_advisory_lock(hashtextextended('tdcp:provision:koi', 0));
+              SELECT format('CREATE ROLE koi_owner LOGIN PASSWORD %L', :'owner_password')
+                WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'koi_owner') \gexec
+              SELECT 'CREATE DATABASE koi OWNER koi_owner'
+                WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'koi') \gexec
+              DO $ownership$
+              BEGIN
+                IF (SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'koi') <> 'koi_owner' THEN
+                  RAISE EXCEPTION 'Existing koi database has a different owner';
+                END IF;
+              END;
+              $ownership$;
+              {{- end }}
               SQL
+        {{- if $koi.enabled }}
+        - name: koi-migrate
+          image: {{ required "koi.image is required when koi.enabled is true" $koi.image | quote }}
+          args: ["--migrate"]
+          env:
+            {{- include "tdcp.koiDatabaseEnv" . | nindent 12 }}
+        {{- end }}
       containers:
         - name: migrate # Invokes rm image with the `migrate` command
           image: {{ .Values.resourceMap.image | quote }}
           args: ["migrate"]
           env:
             {{- include "tdcp.resourceMapDatabaseEnv" . | nindent 12 }}
+        {{- if and $koi.enabled ($koi.catalogs | default dict).seedExamples }}
+        - name: koi-seed-catalogs
+          image: {{ $koi.image | quote }}
+          args: ["--seed-catalogs"]
+          env:
+            {{- include "tdcp.koiDatabaseEnv" . | nindent 12 }}
+        {{- end }}
