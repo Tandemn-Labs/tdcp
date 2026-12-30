@@ -96,27 +96,26 @@ message CapacityPool {
 message NodeType {
   string id = 1;
   string instance_type = 2;
-  string zone = 3;
-  string accelerator_model = 4;
-  uint32 accelerators_per_node = 5;
+  string accelerator_model = 3;
+  uint32 accelerators_per_node = 4;
 
   // All existing nodes, including nodes with accelerators already allocated
-  uint32 total_count = 6;
-  string price_per_node_hour = 7;
-  AvailabilityModel availability_model = 8;
+  uint32 total_count = 5;
+  string price_per_node_hour = 6;
+  AvailabilityModel availability_model = 7;
 
   // References Fabric.id in this cluster
-  optional string fabric_id = 9;
-  string intra_node_interconnect = 10;
+  optional string fabric_id = 8;
+  string intra_node_interconnect = 9;
 
   // One anonymous entry for each node that actually has some bound pods
   // The remaining total_count - in_use.size() nodes are fully idle before
   // accounting for reservations.
-  repeated NodeOccupancy in_use = 11;
+  repeated NodeOccupancy in_use = 10;
 
   // Future chain-shaped demands on the remaining capacity
   // Mostly for accounting, these reservations aren't actually real pods yet
-  repeated AutoscalingReservation reserved_for_autoscaling = 12;
+  repeated AutoscalingReservation reserved_for_autoscaling = 11;
 }
 
 enum AvailabilityModel {
@@ -134,6 +133,7 @@ message NodeOccupancy {
   // entries.
   // Can also take into account pods not belonging to Tandemn
   repeated PodAllocation allocations = 1;
+  string zone = 2;
 }
 
 // Special case for pods not belonging to Tandemn but still have resources allocated
