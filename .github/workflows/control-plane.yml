@@ -71,9 +71,7 @@ jobs:
       # Rerun rm go bindings generate to compare against committed ones
       - name: Check generated Go bindings
         run: |
-          curl -fsSLo "$RUNNER_TEMP/protoc.zip" https://github.com/protocolbuffers/protobuf/releases/download/v36.2/protoc-36.2-linux-x86_64.zip
-          unzip -q "$RUNNER_TEMP/protoc.zip" -d "$RUNNER_TEMP/protoc"
-          PATH="$RUNNER_TEMP/protoc/bin:$PATH" make -C resource-map generate
+          make -C resource-map generate
           test -z "$(git status --porcelain -- resource-map/bindings/go)"
       
       - name: Test the resource map service

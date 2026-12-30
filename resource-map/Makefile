@@ -3,17 +3,32 @@
 PYTHON ?= python3
 DIST ?= $(CURDIR)/dist
 GO_MODULE := github.com/Tandemn-Labs/tdcp/resource-map
+PROTOC_VERSION := 36.2
 RESOURCE_MAP_PROTOS := $(wildcard proto/tandemn/resourcemap/v1alpha1/*.proto)
 
 # Generate the go bindings
-# The protoc version is pinned in the GitHub workflow
 generate:
 	@set -eu; \
 	tools=$$(mktemp -d); \
-	trap 'rm -f "$$tools/protoc-gen-go" "$$tools/protoc-gen-go-grpc"; rmdir "$$tools"' EXIT; \
+	trap 'rm -rf "$$tools"' EXIT; \
+	protoc=protoc; \
+	if [ "$$(protoc --version 2>/dev/null)" != "libprotoc $(PROTOC_VERSION)" ]; then \
+		case "$$(uname -s)/$$(uname -m)" in \
+			Linux/x86_64) platform=linux-x86_64 ;; \
+			Linux/aarch64) platform=linux-aarch_64 ;; \
+			Darwin/*) platform=osx-universal_binary ;; \
+			*) \
+				echo "Install protoc $(PROTOC_VERSION) for this platform and add it to PATH." >&2; \
+				exit 1 ;; \
+		esac; \
+		curl -fsSLo "$$tools/protoc.zip" \
+			"https://github.com/protocolbuffers/protobuf/releases/download/v$(PROTOC_VERSION)/protoc-$(PROTOC_VERSION)-$$platform.zip"; \
+		unzip -q "$$tools/protoc.zip" -d "$$tools/protoc"; \
+		protoc="$$tools/protoc/bin/protoc"; \
+	fi; \
 	GOBIN="$$tools" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12; \
 	GOBIN="$$tools" go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2; \
-	protoc --proto_path=proto \
+	"$$protoc" --proto_path=proto \
 		--plugin=protoc-gen-go="$$tools/protoc-gen-go" \
 		--plugin=protoc-gen-go-grpc="$$tools/protoc-gen-go-grpc" \
 		--go_out=. --go_opt=module=$(GO_MODULE) \
