@@ -96,26 +96,27 @@ message CapacityPool {
 message NodeType {
   string id = 1;
   string instance_type = 2;
-  string accelerator_model = 3;
-  uint32 accelerators_per_node = 4;
+  string zone = 3;
+  string accelerator_model = 4;
+  uint32 accelerators_per_node = 5;
 
   // All existing nodes, including nodes with accelerators already allocated
-  uint32 total_count = 5;
-  string price_per_node_hour = 6;
-  AvailabilityModel availability_model = 7;
+  uint32 total_count = 6;
+  string price_per_node_hour = 7;
+  AvailabilityModel availability_model = 8;
 
   // References Fabric.id in this cluster
-  optional string fabric_id = 8;
-  string intra_node_interconnect = 9;
+  optional string fabric_id = 9;
+  string intra_node_interconnect = 10;
 
   // One anonymous entry for each node that actually has some bound pods
   // The remaining total_count - in_use.size() nodes are fully idle before
   // accounting for reservations.
-  repeated NodeOccupancy in_use = 10;
+  repeated NodeOccupancy in_use = 11;
 
   // Future chain-shaped demands on the remaining capacity
   // Mostly for accounting, these reservations aren't actually real pods yet
-  repeated AutoscalingReservation reserved_for_autoscaling = 11;
+  repeated AutoscalingReservation reserved_for_autoscaling = 12;
 }
 
 enum AvailabilityModel {
@@ -212,7 +213,6 @@ message PodRequirement {
 message ChainState {
   string chain_id = 1;
 
-  // One state per rank pod requirement, including pods not yet created.
   repeated PodState pods = 2;
   WorkloadStatus status = 3;
 }

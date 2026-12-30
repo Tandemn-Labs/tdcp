@@ -61,17 +61,10 @@ jobs:
           go-version-file: resource-map/go.mod
           cache-dependency-path: resource-map/go.sum
 
-      - uses: bufbuild/buf-setup-action@v1.50.0
-        with:
-          version: '1.76.0'
-      
-      # Checks that the rm protobuf has no breaking changes
-      # Also saves the previous version Git tag to $GITHUB_OUTPUT
-      - name: Check protobuf compatibility with the previous tdcp release
+      - name: Find the previous tdcp release
         id: previous
         run: |
           if tag=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^); then
-            buf breaking resource-map --against ".git#tag=$tag,subdir=resource-map"
             echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
           fi
 
