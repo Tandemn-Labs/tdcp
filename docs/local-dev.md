@@ -55,7 +55,7 @@ kind load docker-image --name tdcp tdcp-resource-map:dev
 helm upgrade --install tandemn charts/tandemn-control-plane \
   --namespace tandemn --create-namespace \
   --set resourceMap.image=tdcp-resource-map:dev \
-  --set postgresql.storageSize=1Gi \
+  --set postgresql.storageSize=10Gi \
   --wait --wait-for-jobs --timeout 5m
 
 # After the previous command returns, the Helm chart should be fully deployed

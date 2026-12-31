@@ -29,6 +29,7 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name | quote }}
     spec:
       automountServiceAccountToken: false
+      {{- include "tdcp.nodeSelector" . | nindent 6 }}
       containers:
         - name: postgresql
           image: {{ .Values.postgresql.image | quote }}

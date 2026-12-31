@@ -1,0 +1,89 @@
+{{- $prometheusURL := required "koi.prometheusURL is required" .Values.koi.prometheusURL -}}
+{{- $secret := required "koi.existingSecret is required" .Values.koi.existingSecret -}}
+{{- $resourceMapAddress := printf "%s:50051" (include "tdcp.resourceMapServiceName" .) -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: koi-{{ .Release.Name }}
+spec:
+  selector:
+    app.kubernetes.io/name: koi
+    app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  ports:
+    - name: http
+      port: 8080
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: koi-{{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: koi
+      app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: koi
+        app.kubernetes.io/instance: {{ .Release.Name | quote }}
+    spec:
+      automountServiceAccountToken: false
+      {{- include "tdcp.nodeSelector" . | nindent 6 }}
+      # The supervisor allows the planner 300 seconds to drain on SIGTERM.
+      terminationGracePeriodSeconds: 360
+      initContainers:
+        - name: check-schema
+          image: {{ .Values.koi.image | quote }}
+          command: ["dbmate"]
+          args: ["--wait", "--migrations-dir", "/app/koi/db/migrations", "status", "--exit-code"]
+          env:
+            {{- include "tdcp.koiDatabaseEnv" . | nindent 12 }}
+        - name: wait-resource-map
+          image: {{ .Values.koi.image | quote }}
+          command: ["python", "-c"]
+          args:
+            - |
+              import sys
+              import grpc
+
+              with grpc.insecure_channel(sys.argv[1]) as channel:
+                  grpc.channel_ready_future(channel).result(timeout=30)
+            - {{ $resourceMapAddress | quote }}
+      containers:
+        - name: koi
+          image: {{ .Values.koi.image | quote }}
+          env:
+            {{- include "tdcp.koiDatabaseEnv" . | nindent 12 }}
+            - name: KOI_RESOURCE_MAP_ADDRESS
+              value: {{ $resourceMapAddress | quote }}
+            - name: KOI_PROMETHEUS_URL
+              value: {{ $prometheusURL | quote }}
+            - name: OPENAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: OPENAI_API_KEY
+            - name: OPENAI_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: OPENAI_BASE_URL
+                  optional: true
+            - name: KOI_PROMETHEUS_BEARER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret | quote }}
+                  key: KOI_PROMETHEUS_BEARER_TOKEN
+                  optional: true
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 3

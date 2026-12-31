@@ -9,6 +9,7 @@ spec:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
+      {{- include "tdcp.nodeSelector" . | nindent 6 }}
       initContainers:
         - name: provision-database
           image: {{ .Values.postgresql.image | quote }}
@@ -29,28 +30,49 @@ spec:
                 secretKeyRef:
                   name: {{ include "tdcp.credentials" . | quote }}
                   key: resource-map-password
+            - name: KOI_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "tdcp.credentials" . | quote }}
+                  key: koi-password
           command: ["/bin/sh", "-ec"]
           args:
             - |
               until pg_isready -q; do sleep 2; done
               exec psql -X --set=ON_ERROR_STOP=on <<'SQL'
-              \getenv owner_password RESOURCE_MAP_PASSWORD
+              \getenv resource_map_password RESOURCE_MAP_PASSWORD
               SELECT pg_advisory_lock(hashtextextended('tdcp:provision:resource_map', 0));
-              SELECT format('CREATE ROLE resource_map_owner LOGIN PASSWORD %L', :'owner_password')
+              SELECT format('CREATE ROLE resource_map_owner LOGIN PASSWORD %L', :'resource_map_password')
                 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'resource_map_owner') \gexec
               SELECT 'CREATE DATABASE resource_map OWNER resource_map_owner'
                 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'resource_map') \gexec
+
+              \getenv koi_password KOI_PASSWORD
+              SELECT pg_advisory_lock(hashtextextended('tdcp:provision:koi', 0));
+              SELECT format('CREATE ROLE koi_owner LOGIN PASSWORD %L', :'koi_password')
+                WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'koi_owner') \gexec
+              SELECT 'CREATE DATABASE koi OWNER koi_owner'
+                WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'koi') \gexec
+
               DO $ownership$
               BEGIN
                 IF (SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'resource_map') <> 'resource_map_owner' THEN
                   RAISE EXCEPTION 'Existing resource_map database has a different owner';
                 END IF;
+                IF (SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'koi') <> 'koi_owner' THEN
+                  RAISE EXCEPTION 'Existing koi database has a different owner';
+                END IF;
               END;
               $ownership$;
               SQL
       containers:
-        - name: migrate # Invokes rm image with the `migrate` command
+        - name: migrate-rm # Invokes rm image with the `migrate` command
           image: {{ .Values.resourceMap.image | quote }}
           args: ["migrate"]
           env:
             {{- include "tdcp.resourceMapDatabaseEnv" . | nindent 12 }}
+        - name: migrate-koi
+          image: {{ .Values.koi.image | quote }}
+          args: ["migrate"]
+          env:
+            {{- include "tdcp.koiDatabaseEnv" . | nindent 12 }}

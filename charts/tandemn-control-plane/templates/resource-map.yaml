@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: rm-{{ .Release.Name }}
+  name: {{ include "tdcp.resourceMapServiceName" . }}
 spec:
   selector:
     app.kubernetes.io/name: resource-map
@@ -13,7 +13,7 @@ spec:
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: rm-{{ .Release.Name }}
+  name: {{ include "tdcp.resourceMapServiceName" . }}
 spec:
   replicas: 1
   selector:
@@ -27,6 +27,7 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name | quote }}
     spec:
       automountServiceAccountToken: false
+      {{- include "tdcp.nodeSelector" . | nindent 6 }}
       initContainers:
         - name: check-schema
           image: {{ .Values.resourceMap.image | quote }}

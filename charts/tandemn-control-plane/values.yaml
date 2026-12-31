@@ -1,11 +1,19 @@
 resourceMap:
   # The release workflow replaces this tag with the tested image digest before packaging.
-  image: ghcr.io/tandemn-labs/resource-map:0.0.3
+  image: ghcr.io/tandemn-labs/resource-map:0.0.4
   clusterTimeout: 2m
+
+koi:
+  image: ghcr.io/tandemn-labs/koi:0.0.2
+  # Required: HTTP(S) base URL for federated Prometheus queries.
+  prometheusURL: ""
+  # Required: Secret with OPENAI_API_KEY and optionally OPENAI_BASE_URL and KOI_PROMETHEUS_BEARER_TOKEN.
+  existingSecret: ""
 
 postgresql:
   image: docker.io/library/postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
   storageSize: 100Gi
   storageClassName: ""
   existingClaim: ""
+  # If supplied, must contain postgres-password, resource-map-password and koi-password.
   existingSecret: ""

@@ -13,5 +13,5 @@ chart:
 	cp -R charts/tandemn-control-plane "$$stage/"; \
 	chart="$$stage/tandemn-control-plane"; \
 	yq -i '.resourceMap.image = strenv(RESOURCE_MAP_IMAGE)' "$$chart/values.yaml"; \
-	helm lint --strict "$$chart"; \
+	helm lint --strict "$$chart" --set koi.prometheusURL=http://prometheus:9090,koi.existingSecret=koi-provider; \
 	helm package "$$chart" --destination "$(abspath $(DIST))"
