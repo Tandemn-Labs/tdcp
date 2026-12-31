@@ -1,6 +1,7 @@
 {{- $prometheusURL := required "koi.prometheusURL is required" .Values.koi.prometheusURL -}}
 {{- $secret := required "koi.existingSecret is required" .Values.koi.existingSecret -}}
 {{- $resourceMapAddress := printf "%s:50051" (include "tdcp.resourceMapServiceName" .) -}}
+{{- $publisher := .Values.planPublisher | default dict -}}
 apiVersion: v1
 kind: Service
 metadata:
@@ -32,6 +33,10 @@ spec:
         app.kubernetes.io/instance: {{ .Release.Name | quote }}
     spec:
       automountServiceAccountToken: false
+      {{- if $publisher.enabled }}
+      securityContext:
+        fsGroup: 10001
+      {{- end }}
       {{- include "tdcp.nodeSelector" . | nindent 6 }}
       # The supervisor allows the planner 300 seconds to drain on SIGTERM.
       terminationGracePeriodSeconds: 360
@@ -81,6 +86,10 @@ spec:
                   name: {{ $secret | quote }}
                   key: KOI_PROMETHEUS_BEARER_TOKEN
                   optional: true
+            {{- if $publisher.enabled }}
+            - name: KOI_PLAN_DIR
+              value: /plans
+            {{- end }}
           ports:
             - name: http
               containerPort: 8080
@@ -89,3 +98,49 @@ spec:
               path: /health
               port: http
             periodSeconds: 3
+          {{- if $publisher.enabled }}
+          volumeMounts:
+            - name: plans
+              mountPath: /plans
+        - name: plan-publisher
+          image: {{ required "planPublisher.image is required when enabled" $publisher.image | quote }}
+          securityContext:
+            # Koi writes plan files with mode 0600, so the publisher must match Koi's UID.
+            runAsUser: 10001
+            runAsGroup: 10001
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: GIT_REPOSITORY
+              value: {{ required "planPublisher.repository is required when enabled" $publisher.repository | quote }}
+            {{- with $publisher.branch }}
+            - name: GIT_BRANCH
+              value: {{ . | quote }}
+            {{- end }}
+          volumeMounts:
+            - name: plans
+              mountPath: /plans
+              readOnly: true
+            - name: publisher-workspace
+              mountPath: /workspace
+            - name: gitops-credentials
+              mountPath: /gitops-credentials
+              readOnly: true
+      volumes:
+        - name: plans
+          emptyDir: {}
+        - name: publisher-workspace
+          emptyDir: {}
+        - name: gitops-credentials
+          secret:
+            secretName: {{ required "planPublisher.existingSecret is required when enabled" $publisher.existingSecret | quote }}
+            defaultMode: 0440
+            items:
+              - key: ssh-privatekey
+                path: ssh-privatekey
+              - key: known_hosts
+                path: known_hosts
+      {{- end }}
