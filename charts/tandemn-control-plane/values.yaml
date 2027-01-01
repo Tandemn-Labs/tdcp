@@ -11,6 +11,16 @@ koi:
   # Required: Secret with OPENAI_API_KEY and optionally OPENAI_BASE_URL and KOI_PROMETHEUS_BEARER_TOKEN.
   existingSecret: ""
 
+planPublisher:
+  # Required: publisher image accessible to the cluster.
+  image: ""
+  # Required: Git remote over SSH.
+  repository: ""
+  # Defaults to main. The branch must already exist.
+  branch: ""
+  # Required: Secret with ssh-privatekey and known_hosts in the release namespace.
+  existingSecret: ""
+
 postgresql:
   image: docker.io/library/postgres:18.7-bookworm@sha256:e742a2668255221388004f3a42b6150a2103f5054ab3a4a93ae9e4f01e551c35
   storageSize: 100Gi

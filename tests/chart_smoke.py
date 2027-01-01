@@ -12,8 +12,13 @@ import grpc
 from tandemn.resourcemap.v1alpha1 import resource_map_pb2, resource_map_service_pb2 as rpc
 from tandemn.resourcemap.v1alpha1.resource_map_service_pb2_grpc import ResourceMapServiceStub
 
-PROMETHEUS = "koi.prometheusURL=http://127.0.0.1:9090"
-PROVIDER = "koi.existingSecret=koi-provider"
+REQUIRED_VALUES = {
+    "koi.prometheusURL": "http://127.0.0.1:9090",
+    "koi.existingSecret": "koi-provider",
+    "planPublisher.image": "tdcp-plan-publisher:chart-smoke",
+    "planPublisher.repository": "ssh://git@127.0.0.1:1/plans.git",
+    "planPublisher.existingSecret": "gitops-credentials",
+}
 
 
 @contextmanager
@@ -70,7 +75,8 @@ def check_databases(namespace):
 def smoke(chart, previous=None):
     namespace = f"tdcp-smoke-{uuid4().hex[:10]}"
     helm = ["helm", "-n", namespace]
-    options = ["--set", PROMETHEUS, "--set", PROVIDER, "--wait", "--wait-for-jobs", "--timeout", "5m"]
+    settings = ",".join(f"{key}={value}" for key, value in REQUIRED_VALUES.items())
+    options = ["--set-string", settings, "--wait", "--wait-for-jobs", "--timeout", "5m"]
     snapshot = resource_map_pb2.ClusterResourceMap(logical_counter=1)
     snapshot.cluster.cluster_id = "test-cluster"
     snapshot.collected_at.GetCurrentTime()
@@ -81,6 +87,10 @@ def smoke(chart, previous=None):
             "--from-literal=OPENAI_API_KEY=test-only",
             "--from-literal=OPENAI_BASE_URL=http://127.0.0.1:8000/v1",
         ], check=True)
+        subprocess.run([
+            "kubectl", "-n", namespace, "create", "secret", "generic", "gitops-credentials",
+            "--from-literal=ssh-privatekey=test-only", "--from-literal=known_hosts=test-only",
+        ], check=True)
         subprocess.run([*helm, "install", "test", previous or chart, *options], check=True)
         with client(namespace) as stub:
             stub.SubmitClusterRM(rpc.SubmitClusterRMRequest(cluster_resource_map=snapshot), timeout=10)
@@ -90,6 +100,19 @@ def smoke(chart, previous=None):
         subprocess.run([*helm, "upgrade", "test", chart, "--set", "resourceMap.clusterTimeout=3m", *options], check=True)
         with client(namespace) as stub:
             assert list(stub.GetPastGlobalRM(replay, timeout=10).global_resource_map.cluster_resource_maps) == [snapshot]
+
+        exec_koi = ["kubectl", "-n", namespace, "exec", "deployment/koi-test", "-c"]
+        # Mirror Koi's owner-only plan permissions without exporting a plan.
+        subprocess.run([
+            *exec_koi, "koi", "--", "sh", "-ec",
+            "umask 077; touch /plans/.mount-check; test ! -e /gitops-credentials/ssh-privatekey",
+        ], check=True)
+        subprocess.run([
+            *exec_koi, "plan-publisher", "--", "sh", "-ec",
+            "test -r /plans/.mount-check && ! touch /plans/.publisher-write-check 2>/dev/null"
+            " && touch /workspace/.mount-check"
+            " && test -r /gitops-credentials/ssh-privatekey && test -r /gitops-credentials/known_hosts",
+        ], check=True)
 
         check_databases(namespace)
         with port_forward(namespace, "koi-test", 8080) as address:
@@ -124,8 +147,11 @@ def smoke(chart, previous=None):
 
 if __name__ == "__main__":
     chart, *previous = sys.argv[1:]
-    for setting, missing in [(PROMETHEUS, "koi.existingSecret"), (PROVIDER, "koi.prometheusURL")]:
-        result = subprocess.run(["helm", "template", "test", chart, "--set", setting], capture_output=True, text=True)
+    for missing in REQUIRED_VALUES:
+        settings = ",".join(f"{key}={value}" for key, value in REQUIRED_VALUES.items() if key != missing)
+        result = subprocess.run(
+            ["helm", "template", "test", chart, "--set-string", settings], capture_output=True, text=True,
+        )
         assert result.returncode != 0 and missing in result.stderr, result.stderr
 
     smoke(chart)
