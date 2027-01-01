@@ -13,7 +13,7 @@ koi:
 
 planPublisher:
   # Required: publisher image accessible to the cluster.
-  image: ""
+  image: "ghcr.io/tandemn-labs/plan-publisher:git-6425d4d"
   # Required: Git remote over SSH.
   repository: ""
   # Defaults to main. The branch must already exist.
