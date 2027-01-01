@@ -7,18 +7,21 @@ log() {
     printf 'plan-publisher: %s\n' "$*" >&2
 }
 
-case ${GIT_REPOSITORY:?Set GIT_REPOSITORY to git@github.com:OWNER/REPO.git} in
-    git@github.com:*) repo_path=${GIT_REPOSITORY#git@github.com:} ;;
-    *) log 'GIT_REPOSITORY must be a GitHub SSH URL'; exit 1 ;;
-esac
-case $repo_path in
-    /*|*/|*/*/*|*[!A-Za-z0-9_./-]*)
-        log 'Invalid GitHub repository path'
+# TODO (hetarth): the issue with this file is that if github is down temporarily,
+# it might not commit plans for the missed ticks
+# it will not be problematic for functionality, but will be problematic 
+# for provenance. Need some kind of queue based system that will keep on 
+# queuing plans and commit them all at once when github is up.
+
+case ${GIT_REPOSITORY:?Set GIT_REPOSITORY to a Git SSH remote} in
+    ssh://?*/?*|?*@?*:?*) ;;
+    *)
+        log 'GIT_REPOSITORY must use SSH (user@host:path or ssh://user@host/path)'
         exit 1
         ;;
-    */*) ;;
-    *) log 'Expected OWNER/REPO.git'; exit 1 ;;
 esac
+# Restrict the transport Git actually uses, including after URL rewrites.
+export GIT_ALLOW_PROTOCOL=ssh
 branch=${GIT_BRANCH:-main}
 ref=refs/heads/$branch
 git check-ref-format "$ref"
@@ -46,7 +49,7 @@ export GIT_AUTHOR_NAME=plan-publisher GIT_COMMITTER_NAME=plan-publisher
 export GIT_AUTHOR_EMAIL=plan-publisher@tandemn.com GIT_COMMITTER_EMAIL=plan-publisher@tandemn.com
 
 git init --quiet --bare --template='' repo
-git -C repo remote add origin "$GIT_REPOSITORY"
+git -C repo remote add -- origin "$GIT_REPOSITORY"
 
 snapshot_plans() {
     for file in /plans/*/plan.yaml /plans/.[!.]*/plan.yaml /plans/..?*/plan.yaml; do
