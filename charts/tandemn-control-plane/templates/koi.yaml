@@ -98,7 +98,7 @@ spec:
             - name: plans
               mountPath: /plans
         - name: plan-publisher
-          image: {{ required "planPublisher.image is required" $publisher.image | quote }}
+          image: {{ $publisher.image | default (printf "ghcr.io/tandemn-labs/plan-publisher:%s" .Chart.AppVersion) | quote }}
           securityContext:
             # Koi writes plan files with mode 0600, so the publisher must match Koi's UID.
             runAsUser: 10001
@@ -136,5 +136,3 @@ spec:
             items:
               - key: ssh-privatekey
                 path: ssh-privatekey
-              - key: known_hosts
-                path: known_hosts
