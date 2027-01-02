@@ -12,13 +12,13 @@ koi:
   existingSecret: ""
 
 planPublisher:
-  # Required: publisher image accessible to the cluster.
-  image: "ghcr.io/tandemn-labs/plan-publisher:git-6425d4d"
+  # Defaults to ghcr.io/tandemn-labs/plan-publisher at the chart's appVersion.
+  image: ""
   # Required: Git remote over SSH.
   repository: ""
   # Defaults to main. The branch must already exist.
   branch: ""
-  # Required: Secret with ssh-privatekey and known_hosts in the release namespace.
+  # Required: Secret with ssh-privatekey in the release namespace.
   existingSecret: ""
 
 postgresql:

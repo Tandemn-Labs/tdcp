@@ -15,7 +15,6 @@ from tandemn.resourcemap.v1alpha1.resource_map_service_pb2_grpc import ResourceM
 REQUIRED_VALUES = {
     "koi.prometheusURL": "http://127.0.0.1:9090",
     "koi.existingSecret": "koi-provider",
-    "planPublisher.image": "tdcp-plan-publisher:chart-smoke",
     "planPublisher.repository": "ssh://git@127.0.0.1:1/plans.git",
     "planPublisher.existingSecret": "gitops-credentials",
 }
@@ -87,10 +86,13 @@ def smoke(chart, previous=None):
             "--from-literal=OPENAI_API_KEY=test-only",
             "--from-literal=OPENAI_BASE_URL=http://127.0.0.1:8000/v1",
         ], check=True)
-        subprocess.run([
+        gitops_secret = [
             "kubectl", "-n", namespace, "create", "secret", "generic", "gitops-credentials",
-            "--from-literal=ssh-privatekey=test-only", "--from-literal=known_hosts=test-only",
-        ], check=True)
+            "--from-literal=ssh-privatekey=test-only",
+        ]
+        if previous:
+            gitops_secret.append("--from-literal=known_hosts=test-only")
+        subprocess.run(gitops_secret, check=True)
         subprocess.run([*helm, "install", "test", previous or chart, *options], check=True)
         with client(namespace) as stub:
             stub.SubmitClusterRM(rpc.SubmitClusterRMRequest(cluster_resource_map=snapshot), timeout=10)
@@ -111,7 +113,7 @@ def smoke(chart, previous=None):
             *exec_koi, "plan-publisher", "--", "sh", "-ec",
             "test -r /plans/.mount-check && ! touch /plans/.publisher-write-check 2>/dev/null"
             " && touch /workspace/.mount-check"
-            " && test -r /gitops-credentials/ssh-privatekey && test -r /gitops-credentials/known_hosts",
+            " && test -r /gitops-credentials/ssh-privatekey && test ! -e /gitops-credentials/known_hosts",
         ], check=True)
 
         check_databases(namespace)

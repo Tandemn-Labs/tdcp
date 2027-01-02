@@ -1,7 +1,6 @@
 name: Control plane
 
 on:
-  pull_request:
   workflow_dispatch:
   push:
     tags: ['v[0-9]*']
@@ -11,6 +10,7 @@ permissions:
 
 env:
   IMAGE: ghcr.io/tandemn-labs/resource-map
+  PUBLISHER_IMAGE: ghcr.io/tandemn-labs/plan-publisher
   CHART_REGISTRY: oci://ghcr.io/tandemn-labs/charts
 
 jobs:
@@ -80,7 +80,16 @@ jobs:
           tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
           outputs: type=oci,dest=dist/resource-map.oci
           provenance: false
-      
+
+      - name: Build the plan publisher OCI image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./plan-publisher
+          platforms: linux/amd64
+          tags: ${{ env.PUBLISHER_IMAGE }}:${{ steps.version.outputs.version }}
+          outputs: type=oci,dest=dist/plan-publisher.oci
+          provenance: false
+
       # Helm chart
       - name: Package the chart with the image's manifest digest
         env:
@@ -115,6 +124,7 @@ jobs:
           node=$(kind get nodes --name chart-testing)
           docker exec -i "$node" ctr -n k8s.io images import --all-platforms - < dist/resource-map.oci
           docker exec "$node" ctr -n k8s.io images tag "$IMAGE:$VERSION" "$IMAGE@$DIGEST"
+          docker exec -i "$node" ctr -n k8s.io images import --all-platforms - < dist/plan-publisher.oci
           "$RUNNER_TEMP/client/bin/python" tests/chart_smoke.py "dist/tandemn-control-plane-$VERSION.tgz"
       
       - uses: actions/upload-artifact@v4
@@ -128,6 +138,7 @@ jobs:
           name: control-plane
           path: |
             dist/resource-map.oci
+            dist/plan-publisher.oci
             dist/*.tgz
 
   publish-wheel:
@@ -165,7 +176,7 @@ jobs:
           path: dist
       
 
-      - name: Publish the tested image, then the chart
+      - name: Publish the tested images, then the chart
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
@@ -174,5 +185,6 @@ jobs:
           sudo apt-get install -y skopeo
           echo "$GH_TOKEN" | skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           skopeo copy --all --preserve-digests oci-archive:dist/resource-map.oci "docker://$IMAGE:$VERSION"
+          skopeo copy --all --preserve-digests oci-archive:dist/plan-publisher.oci "docker://$PUBLISHER_IMAGE:$VERSION"
           echo "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           helm push "dist/tandemn-control-plane-$VERSION.tgz" "$CHART_REGISTRY"

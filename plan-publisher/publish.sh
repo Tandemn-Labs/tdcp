@@ -26,12 +26,10 @@ branch=${GIT_BRANCH:-main}
 ref=refs/heads/$branch
 git check-ref-format "$ref"
 
-for credential in ssh-privatekey known_hosts; do
-    if [ ! -s "/gitops-credentials/$credential" ]; then
-        log "Missing /gitops-credentials/$credential"
-        exit 1
-    fi
-done
+if [ ! -s /gitops-credentials/ssh-privatekey ]; then
+    log 'Missing /gitops-credentials/ssh-privatekey'
+    exit 1
+fi
 
 work=$(mktemp -d /workspace/plan-publisher.XXXXXX)
 trap 'rm -rf "$work"' EXIT
@@ -40,10 +38,11 @@ cd "$work"
 
 # Kubernetes may mount the key group-readable; OpenSSH requires a private copy.
 cat /gitops-credentials/ssh-privatekey > deploy-key
+# Remember first-seen host keys for the lifetime of the pod.
 export GIT_SSH_COMMAND="ssh -F /dev/null -i '$work/deploy-key' \
--o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes \
--o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
--o UserKnownHostsFile=/gitops-credentials/known_hosts \
+ -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes \
+ -o StrictHostKeyChecking=accept-new -o GlobalKnownHostsFile=/dev/null \
+ -o UserKnownHostsFile=/workspace/known_hosts \
 -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=2"
 export GIT_AUTHOR_NAME=plan-publisher GIT_COMMITTER_NAME=plan-publisher
 export GIT_AUTHOR_EMAIL=plan-publisher@tandemn.com GIT_COMMITTER_EMAIL=plan-publisher@tandemn.com
@@ -148,7 +147,7 @@ previous=
 published=
 backoff=5
 while :; do
-    delay=5
+    delay=20
     rm -rf scan
     mkdir scan
     if current=$(snapshot_plans); then

@@ -15,5 +15,5 @@ chart:
 	yq -i '.resourceMap.image = strenv(RESOURCE_MAP_IMAGE)' "$$chart/values.yaml"; \
 	helm lint --strict "$$chart" \
 	  --set koi.prometheusURL=http://prometheus:9090,koi.existingSecret=koi-provider \
-	  --set-string planPublisher.image=tdcp-plan-publisher:chart-smoke,planPublisher.repository=ssh://git@127.0.0.1:1/plans.git,planPublisher.existingSecret=gitops-credentials; \
+	  --set-string planPublisher.repository=ssh://git@127.0.0.1:1/plans.git,planPublisher.existingSecret=gitops-credentials; \
 	helm package "$$chart" --destination "$(abspath $(DIST))"
