@@ -6,6 +6,7 @@ spec:
   selector:
     app.kubernetes.io/name: resource-map
     app.kubernetes.io/instance: {{ .Release.Name | quote }}
+  type: LoadBalancer
   ports:
     - name: grpc
       port: 50051

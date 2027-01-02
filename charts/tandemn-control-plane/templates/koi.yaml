@@ -62,6 +62,8 @@ spec:
               value: {{ $resourceMapAddress | quote }}
             - name: KOI_PROMETHEUS_URL
               value: {{ $prometheusURL | quote }}
+            - name: OPENAI_MODEL
+              value: {{ .Values.koi.openAIModel | quote }}
             - name: OPENAI_API_KEY
               valueFrom:
                 secretKeyRef:

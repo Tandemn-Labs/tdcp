@@ -1,12 +1,13 @@
 resourceMap:
   # The release workflow replaces this tag with the tested image digest before packaging.
-  image: ghcr.io/tandemn-labs/resource-map:0.0.4
+  image: ghcr.io/tandemn-labs/resource-map:0.0.3
   clusterTimeout: 2m
 
 koi:
-  image: ghcr.io/tandemn-labs/koi:0.0.2
+  image: ghcr.io/tandemn-labs/koi:0.0.2@sha256:34c8f3204422a24e998da413fbf421b648fba9ad234ba2663d32afd6cd6e76af
   # Required: HTTP(S) base URL for federated Prometheus queries.
   prometheusURL: ""
+  openAIModel: "gpt-6.2-sol"
   # Required: Secret with OPENAI_API_KEY and optionally OPENAI_BASE_URL and KOI_PROMETHEUS_BEARER_TOKEN.
   existingSecret: ""
 
